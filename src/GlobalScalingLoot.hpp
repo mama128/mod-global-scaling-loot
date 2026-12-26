@@ -49,6 +49,7 @@ class GlobalScalingLoot_PlayerScript : public PlayerScript
 public:
     GlobalScalingLoot_PlayerScript();
 
+    void OnPlayerCreatureKillCredit(Player* player, Creature* killed) override;
     void OnPlayerBeforeSendLoot(Player* player, ObjectGuid lootGuid, Loot* loot) override;
     void OnPlayerQuestRewardItem(Player* player, Item* item, uint32 count) override;
     void OnPlayerCompleteQuest(Player* player, Quest const* quest) override;
