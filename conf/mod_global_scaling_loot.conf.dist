@@ -265,6 +265,10 @@ GlobalScalingLoot.Quest.AllowQualityFallback = 0
 # Filter out items unusable by the player's faction or class (HORDE_ONLY/ALLIANCE_ONLY/AllowableClass)
 GlobalScalingLoot.Quest.RespectFactionAndClass = 1
 
+# Prioritize items and random enchant suffixes matching the player's active class & talent spec
+# (distinguishes Tank, Healer, Melee Str/Agi, Ranged Agi, and Caster DPS automatically)
+GlobalScalingLoot.Quest.PreferSpecStats = 1
+
 # Send the scaled reward via in-game mail if the player's bags are full
 GlobalScalingLoot.Quest.SendMailIfBagFull = 1
 
