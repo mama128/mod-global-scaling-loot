@@ -125,12 +125,15 @@ Modern quality-of-life option that makes legacy non-personal collection quest dr
 ## ⚠️ Important Notes & Loot Behavior
 
 <details>
-<summary><strong>Click to view native loot behavior, Personal Loot modes, group rolls & emblem notes</strong></summary>
+<summary><strong>Click to view native loot behavior, Personal Loot modes, skinning safeguards, group rolls & emblem notes</strong></summary>
 
 - **Additive by Default (Optional Cleanup):** By default (`RemoveNativeEquipment = 0`), scaled equipment drops, quest rewards, and donor overrides are **added alongside** each creature's original Blizzard loot table (so native low-level weapons/armor remain visible). Enable `GlobalScalingLoot.{Overworld|Dungeon|Raid}.RemoveNativeEquipment = 1` to strip outdated native gear, and use `RemoveNativeEquipment.MinQuality` / `ProtectedItems` to preserve specific items.
 - **Group & Raid Rolls vs. Personal Loot:**
   - When `PersonalLoot.Mode = 0` *(default)*, bonus scaled items are injected into the corpse before `SendLoot` and participate in AzerothCore's native **Group Loot / Need Before Greed / Master Loot** roll windows and 2-hour BoP group trading.
   - When `PersonalLoot.Mode = 1` *(On Kill)* or `2` *(On Corpse Click)*, scaled equipment is awarded individually to each eligible player's bags (or mail) with no roll window, while native Blizzard drops (gold, quest items, mounts, recipes, reagents) remain on the corpse untouched.
+- **Skinning & Pickpocketing Safeguards:**
+  - Corpse processing strictly targets standard corpse loot (`LOOT_CORPSE`) and never interferes with **Skinning** (`LOOT_SKINNING`) or **Pickpocketing** (`LOOT_PICKPOCKETING`).
+  - In **Personal Loot Mode 2 (`On Corpse Click`)**, the corpse stays lootable until every eligible group member claims their roll, with an automatic **120-second safety timeout** that releases the corpse hold so an AFK player can never block skinning indefinitely.
 - **Boss Emblems Delivery:** Emblems configured in `BossEmblems.List` are awarded directly to every eligible group/raid member in range (mirroring WotLK's automatic currency looting) so they appear immediately in the Currency tab without cluttering group roll windows.
 
 </details>
