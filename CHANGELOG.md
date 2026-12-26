@@ -1,0 +1,39 @@
+# Changelog
+
+All notable changes to `mod-global-scaling-loot` are documented in this file.
+
+## [v1.0.0] - 2026-12-26
+
+### Added
+- **Standalone Companion Architecture:**
+  - Built as an independent companion module for `mod-global-scaling` with zero C++ compile-time dependencies, zero SQL writes, and zero client patches.
+  - Auto-discovered by AzerothCore CMake without requiring a local `CMakeLists.txt`; compatible with modern AzerothCore `creature.id` schemas.
+  - Optionally reads live `mod-global-scaling` settings (`GlobalScaling.Enable`, `BaseLevel`, `FollowPlayer.Enable`, `ExcludedMaps`, `ForceBossCreatures`) via `sConfigMgr`.
+- **In-Memory RAM Equipment Pools (`OnStartup`):**
+  - Read-only expansion of `creature_loot_template`, `gameobject_loot_template`, and `reference_loot_template` (with signed `Reference` / `Data1` handling) into three indexed RAM pools: **Overworld BoE** (Maps `0, 1, 530, 571`, strictly excluding World Bosses `rank == 3`), **Dungeon**, and **Raid** (including dungeon/raid boss caches).
+  - Automatic Vanilla / TBC / WotLK world-drop `ItemLevel` curve (capped at `iLvl 200` by default in Overworld) to prevent Ulduar/ToC/ICC raid BoE leaks on open-world mobs.
+  - Configurable global filters (`AllowLegendaries`, `AllowPvPItems`, `AllowReputationItems`, `AllowProfessionItems`) and exclusion lists (`ExcludedMaps`, `ExcludedCreatures`, `ExcludedItems`), plus automatic `RandomProperty` / `RandomSuffix` enchantment rolling.
+- **Dynamic Overworld, Dungeon & Raid Scaling + Native Group/Raid Rolls:**
+  - Automatic scaled-level detection (`LiveLevel - NativeMaxLevel >= MinLevelDelta`) with dynamic `[ScaledLevel - LevelRange .. ScaledLevel]` bracket rolling and graceful downward fallback if a strict level window is empty.
+  - Thread-safe post-kill map-thread processing (`OnPlayerCreatureKillCredit` 1 ms event with `OnPlayerBeforeSendLoot` fallback) so injected scaled items participate seamlessly in AzerothCore's native **Group Loot**, **Need Before Greed**, **Master Loot**, **2-hour BoP group trade window**, and `mod-playerbots`.
+  - Independent per-difficulty anti-farm configuration blocks (**Overworld** per-rank Normal/Elite/Rare/RareElite/Boss, **Dungeon Normal**, **Dungeon Heroic**, **Raid Normal**, and **Raid Heroic**) with `PoolMode`, `MinLevel`/`MaxLevel`, `MinIlvl`/`MaxIlvl`, and `AllowEpic` controls.
+  - Per-map boss tier overrides (`GlobalScalingLoot.Instance.MapOverrides`) to define custom `ItemLevel` progression ladders across scaled Vanilla and TBC raids.
+  - Per-corpse anti-duplication tracking (`ScheduledCreatures` / `ProcessedCreatures`) so closing and reopening a corpse never re-rolls bonus loot.
+- **Optional Native Low-Level Equipment Cleanup (`RemoveNativeEquipment`):**
+  - Independent toggles for Overworld, Dungeons, and Raids (`GlobalScalingLoot.{Overworld|Dungeon|Raid}.RemoveNativeEquipment`) plus `RemoveNativeEquipment.OnlyIfBonusDropped`.
+  - Strips outdated native Weapons and Armor from scaled creatures prior to group roll creation while strictly preserving quest items, legendaries, mounts, recipes, crafting reagents, junk, emblems, and money.
+- **Boss Emblems & Badges per Instance / Raid (`BossEmblems.List`):**
+  - Supports both AzerothCore **Item IDs** and Wowhead **Currency IDs**: Badge of Justice (`29434`/`42`), Emblem of Heroism (`40752`/`101`), Emblem of Valor (`40753`/`102`), Emblem of Conquest (`45624`/`221`), Emblem of Triumph (`47241`/`301`), and Emblem of Frost (`49426`/`341`).
+  - Automatic boss level thresholds (`>= Lv 72` for TBC Badges, `>= Lv 82` for WotLK Emblems, overridable per rule) and optional difficulty filtering.
+  - Anti-duplicate safeguard (`SkipIfAlreadyPresent = 1`) preventing double emblem drops when a boss already drops an emblem natively or via `CreatureOverrides`.
+  - Awarded directly to every eligible group/raid member's Currency tab (with automatic in-game mail fallback if bags are full).
+- **Scaled Quest Equipment Rewards:**
+  - Captures exact chosen (`RewardChoiceItemId`) and fixed (`RewardItemId`) quest equipment rewards via `OnPlayerQuestRewardItem` + `OnPlayerCompleteQuest`.
+  - Matches exact Class, SubClass, normalized Slot (`INVTYPE_ROBE` → `INVTYPE_CHEST`), and Quality, granting the closest available world drop at or below the player's level.
+  - Configurable player level window (`MinPlayerLevel`/`MaxPlayerLevel`), `MinLevelDelta`, per-quality toggles (Poor through Epic), optional quality fallback, faction/class usability filtering, repeatable quest exclusions, and automatic in-game mail delivery (`MailDraft`) when bags are full.
+- **Donor Creature & Multi-Tier Chest Overrides (Bypass System):**
+  - `CreatureOverrides.List`: Rolls a donor creature's `LootTemplate` directly and copies drops into a specific scaled creature, bypassing dynamic environment caps with optional `RequireDonorLevel` and `EquipmentOnly` filters.
+  - `ChestOverrides.List`: Supports multi-tier `MinLevel` rules per chest (automatically selecting the highest tier satisfied by the opening player) with **4 anti-abuse safeguards** (live `mod-global-scaling` config & map check, no living hostile creatures within `HostileCheckRadius`, out-of-combat check, and map exclusion check) plus group roll integration for `groupLootRules` chests.
+- **GM Commands & Live Hot-Reload:**
+  - Added `.gsloot info`, `.gsloot status`, `.gsloot test <level> [pool] [quality]`, and `.gsloot rebuild`.
+  - Full thread-safe `.reload config` support via `std::shared_mutex`.
