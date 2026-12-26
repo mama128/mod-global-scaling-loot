@@ -27,13 +27,14 @@ All notable changes to `mod-global-scaling-loot` are documented in this file.
   - Automatic boss level thresholds (`>= Lv 72` for TBC Badges, `>= Lv 82` for WotLK Emblems, overridable per rule) and optional difficulty filtering.
   - Anti-duplicate safeguard (`SkipIfAlreadyPresent = 1`) preventing double emblem drops when a boss already drops an emblem natively or via `CreatureOverrides`.
   - Awarded directly to every eligible group/raid member's Currency tab (with automatic in-game mail fallback if bags are full).
-- **Scaled Quest Equipment Rewards:**
+- **Spec-Aware Scaled Quest Equipment Rewards:**
   - Captures exact chosen (`RewardChoiceItemId`) and fixed (`RewardItemId`) quest equipment rewards via `OnPlayerQuestRewardItem` + `OnPlayerCompleteQuest`.
   - Matches exact Class, SubClass, normalized Slot (`INVTYPE_ROBE` → `INVTYPE_CHEST`), and Quality, granting the closest available world drop at or below the player's level.
+  - Added active class & talent specialization stat filtering (`GlobalScalingLoot.Quest.PreferSpecStats = 1`): detects **Tank (Str/Agi)**, **Healer**, **Melee (Str/Agi)**, **Ranged (Agi)**, and **Caster DPS** from active talent trees (including Dual Spec), DK Frost Presence / Defense rating, or Druid Bear Form; scores fixed item stats and On-Equip/On-Use spells; and re-rolls `RandomProperty` / `RandomSuffix` enchantments up to 40 times for spec-appropriate random suffixes.
   - Configurable player level window (`MinPlayerLevel`/`MaxPlayerLevel`), `MinLevelDelta`, per-quality toggles (Poor through Epic), optional quality fallback, faction/class usability filtering, repeatable quest exclusions, and automatic in-game mail delivery (`MailDraft`) when bags are full.
 - **Donor Creature & Multi-Tier Chest Overrides (Bypass System):**
   - `CreatureOverrides.List`: Rolls a donor creature's `LootTemplate` directly and copies drops into a specific scaled creature, bypassing dynamic environment caps with optional `RequireDonorLevel` and `EquipmentOnly` filters.
   - `ChestOverrides.List`: Supports multi-tier `MinLevel` rules per chest (automatically selecting the highest tier satisfied by the opening player) with **4 anti-abuse safeguards** (live `mod-global-scaling` config & map check, no living hostile creatures within `HostileCheckRadius`, out-of-combat check, and map exclusion check) plus group roll integration for `groupLootRules` chests.
 - **GM Commands & Live Hot-Reload:**
-  - Added `.gsloot info`, `.gsloot status`, `.gsloot test <level> [pool] [quality]`, and `.gsloot rebuild`.
+  - Added `.gsloot info` (including live detected Quest Spec display), `.gsloot status`, `.gsloot test <level> [pool] [quality]`, and `.gsloot rebuild`.
   - Full thread-safe `.reload config` support via `std::shared_mutex`.
