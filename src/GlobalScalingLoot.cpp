@@ -203,6 +203,234 @@ namespace
         return true;
     }
 
+    uint32 GetMaxWearableArmorSubClass(uint8 cls, uint32 level)
+    {
+        switch (cls)
+        {
+            case CLASS_WARRIOR:
+            case CLASS_PALADIN:
+                return (level >= 40) ? ITEM_SUBCLASS_ARMOR_PLATE : ITEM_SUBCLASS_ARMOR_MAIL;
+            case CLASS_DEATH_KNIGHT:
+                return ITEM_SUBCLASS_ARMOR_PLATE;
+            case CLASS_HUNTER:
+            case CLASS_SHAMAN:
+                return (level >= 40) ? ITEM_SUBCLASS_ARMOR_MAIL : ITEM_SUBCLASS_ARMOR_LEATHER;
+            case CLASS_ROGUE:
+            case CLASS_DRUID:
+                return ITEM_SUBCLASS_ARMOR_LEATHER;
+            case CLASS_PRIEST:
+            case CLASS_MAGE:
+            case CLASS_WARLOCK:
+            default:
+                return ITEM_SUBCLASS_ARMOR_CLOTH;
+        }
+    }
+
+    bool CanClassUseWeapon(uint8 cls, uint32 subClass)
+    {
+        switch (cls)
+        {
+            case CLASS_WARRIOR:
+                switch (subClass)
+                {
+                    case ITEM_SUBCLASS_WEAPON_AXE:
+                    case ITEM_SUBCLASS_WEAPON_AXE2:
+                    case ITEM_SUBCLASS_WEAPON_MACE:
+                    case ITEM_SUBCLASS_WEAPON_MACE2:
+                    case ITEM_SUBCLASS_WEAPON_SWORD:
+                    case ITEM_SUBCLASS_WEAPON_SWORD2:
+                    case ITEM_SUBCLASS_WEAPON_POLEARM:
+                    case ITEM_SUBCLASS_WEAPON_STAFF:
+                    case ITEM_SUBCLASS_WEAPON_DAGGER:
+                    case ITEM_SUBCLASS_WEAPON_FIST:
+                    case ITEM_SUBCLASS_WEAPON_BOW:
+                    case ITEM_SUBCLASS_WEAPON_CROSSBOW:
+                    case ITEM_SUBCLASS_WEAPON_GUN:
+                    case ITEM_SUBCLASS_WEAPON_THROWN:
+                        return true;
+                    default:
+                        return false;
+                }
+
+            case CLASS_PALADIN:
+            case CLASS_DEATH_KNIGHT:
+                switch (subClass)
+                {
+                    case ITEM_SUBCLASS_WEAPON_AXE:
+                    case ITEM_SUBCLASS_WEAPON_AXE2:
+                    case ITEM_SUBCLASS_WEAPON_MACE:
+                    case ITEM_SUBCLASS_WEAPON_MACE2:
+                    case ITEM_SUBCLASS_WEAPON_SWORD:
+                    case ITEM_SUBCLASS_WEAPON_SWORD2:
+                    case ITEM_SUBCLASS_WEAPON_POLEARM:
+                        return true;
+                    default:
+                        return false;
+                }
+
+            case CLASS_HUNTER:
+                switch (subClass)
+                {
+                    case ITEM_SUBCLASS_WEAPON_AXE:
+                    case ITEM_SUBCLASS_WEAPON_AXE2:
+                    case ITEM_SUBCLASS_WEAPON_SWORD:
+                    case ITEM_SUBCLASS_WEAPON_SWORD2:
+                    case ITEM_SUBCLASS_WEAPON_POLEARM:
+                    case ITEM_SUBCLASS_WEAPON_STAFF:
+                    case ITEM_SUBCLASS_WEAPON_DAGGER:
+                    case ITEM_SUBCLASS_WEAPON_FIST:
+                    case ITEM_SUBCLASS_WEAPON_BOW:
+                    case ITEM_SUBCLASS_WEAPON_CROSSBOW:
+                    case ITEM_SUBCLASS_WEAPON_GUN:
+                        return true;
+                    default:
+                        return false;
+                }
+
+            case CLASS_ROGUE:
+                switch (subClass)
+                {
+                    case ITEM_SUBCLASS_WEAPON_DAGGER:
+                    case ITEM_SUBCLASS_WEAPON_FIST:
+                    case ITEM_SUBCLASS_WEAPON_AXE:
+                    case ITEM_SUBCLASS_WEAPON_MACE:
+                    case ITEM_SUBCLASS_WEAPON_SWORD:
+                    case ITEM_SUBCLASS_WEAPON_BOW:
+                    case ITEM_SUBCLASS_WEAPON_CROSSBOW:
+                    case ITEM_SUBCLASS_WEAPON_GUN:
+                    case ITEM_SUBCLASS_WEAPON_THROWN:
+                        return true;
+                    default:
+                        return false;
+                }
+
+            case CLASS_PRIEST:
+                switch (subClass)
+                {
+                    case ITEM_SUBCLASS_WEAPON_DAGGER:
+                    case ITEM_SUBCLASS_WEAPON_MACE:
+                    case ITEM_SUBCLASS_WEAPON_STAFF:
+                    case ITEM_SUBCLASS_WEAPON_WAND:
+                        return true;
+                    default:
+                        return false;
+                }
+
+            case CLASS_SHAMAN:
+                switch (subClass)
+                {
+                    case ITEM_SUBCLASS_WEAPON_AXE:
+                    case ITEM_SUBCLASS_WEAPON_AXE2:
+                    case ITEM_SUBCLASS_WEAPON_MACE:
+                    case ITEM_SUBCLASS_WEAPON_MACE2:
+                    case ITEM_SUBCLASS_WEAPON_DAGGER:
+                    case ITEM_SUBCLASS_WEAPON_FIST:
+                    case ITEM_SUBCLASS_WEAPON_STAFF:
+                        return true;
+                    default:
+                        return false;
+                }
+
+            case CLASS_MAGE:
+            case CLASS_WARLOCK:
+                switch (subClass)
+                {
+                    case ITEM_SUBCLASS_WEAPON_DAGGER:
+                    case ITEM_SUBCLASS_WEAPON_SWORD:
+                    case ITEM_SUBCLASS_WEAPON_STAFF:
+                    case ITEM_SUBCLASS_WEAPON_WAND:
+                        return true;
+                    default:
+                        return false;
+                }
+
+            case CLASS_DRUID:
+                switch (subClass)
+                {
+                    case ITEM_SUBCLASS_WEAPON_DAGGER:
+                    case ITEM_SUBCLASS_WEAPON_FIST:
+                    case ITEM_SUBCLASS_WEAPON_MACE:
+                    case ITEM_SUBCLASS_WEAPON_MACE2:
+                    case ITEM_SUBCLASS_WEAPON_POLEARM:
+                    case ITEM_SUBCLASS_WEAPON_STAFF:
+                        return true;
+                    default:
+                        return false;
+                }
+
+            default:
+                return true;
+        }
+    }
+
+    bool IsItemAllowedForPersonalLoot(ItemTemplate const* proto, Player const* player, uint8 armorFilterMode, bool matchClassWeapons)
+    {
+        if (!proto || !player)
+            return false;
+
+        if (!IsUsableByPlayerFactionAndClass(proto, player))
+            return false;
+
+        // Safeguard: never waste a personal roll on a Unique item the player already carries
+        if (proto->MaxCount > 0 && player->GetItemCount(proto->ItemId, true) >= static_cast<uint32>(proto->MaxCount))
+            return false;
+
+        uint8 cls = player->getClass();
+
+        if (proto->Class == ITEM_CLASS_WEAPON)
+        {
+            if (matchClassWeapons && !CanClassUseWeapon(cls, proto->SubClass))
+                return false;
+            return true;
+        }
+
+        if (proto->Class == ITEM_CLASS_ARMOR)
+        {
+            // Accessories and Cloaks (note: Cloaks use ITEM_SUBCLASS_ARMOR_CLOTH in 3.3.5a) are usable by all classes
+            if (proto->InventoryType == INVTYPE_NECK || proto->InventoryType == INVTYPE_FINGER ||
+                proto->InventoryType == INVTYPE_TRINKET || proto->InventoryType == INVTYPE_CLOAK)
+                return true;
+
+            // Class-specific relics
+            switch (proto->SubClass)
+            {
+                case ITEM_SUBCLASS_ARMOR_LIBRAM: return cls == CLASS_PALADIN;
+                case ITEM_SUBCLASS_ARMOR_IDOL:   return cls == CLASS_DRUID;
+                case ITEM_SUBCLASS_ARMOR_TOTEM:  return cls == CLASS_SHAMAN;
+                case ITEM_SUBCLASS_ARMOR_SIGIL:  return cls == CLASS_DEATH_KNIGHT;
+                case ITEM_SUBCLASS_ARMOR_SHIELD:
+                    if (!matchClassWeapons)
+                        return true;
+                    return cls == CLASS_WARRIOR || cls == CLASS_PALADIN || cls == CLASS_SHAMAN;
+                default:
+                    break;
+            }
+
+            // Off-hand caster frills
+            if (proto->InventoryType == INVTYPE_HOLDABLE)
+            {
+                if (!matchClassWeapons)
+                    return true;
+                return cls == CLASS_PRIEST || cls == CLASS_MAGE || cls == CLASS_WARLOCK ||
+                       cls == CLASS_DRUID  || cls == CLASS_SHAMAN || cls == CLASS_PALADIN;
+            }
+
+            // Standard wearable armor slots (Cloth=1, Leather=2, Mail=3, Plate=4)
+            if (proto->SubClass >= ITEM_SUBCLASS_ARMOR_CLOTH && proto->SubClass <= ITEM_SUBCLASS_ARMOR_PLATE)
+            {
+                if (armorFilterMode == 0)
+                    return true;
+
+                uint32 maxWearable = GetMaxWearableArmorSubClass(cls, player->GetLevel());
+                if (armorFilterMode == 1)
+                    return proto->SubClass <= maxWearable; // All wearable armor (preserves cross-armor BiS)
+                return proto->SubClass == maxWearable;     // Primary armor type only
+            }
+        }
+
+        return true;
+    }
+
     char const* GetQualityLabel(uint32 quality)
     {
         switch (quality)
@@ -238,6 +466,13 @@ namespace GlobalScalingLoot
         IDX_COUNT     = 3
     };
 
+    enum PersonalLootMode : uint8
+    {
+        PLOOT_DISABLED = 0,
+        PLOOT_ON_KILL  = 1,
+        PLOOT_ON_CLICK = 2
+    };
+
     enum StatArchetype : uint8
     {
         ARCH_MELEE_STR   = 0,
@@ -247,6 +482,19 @@ namespace GlobalScalingLoot
         ARCH_RANGED_AGI  = 4,
         ARCH_CASTER_DPS  = 5,
         ARCH_HEALER      = 6
+    };
+
+    enum LootSpecOverride : uint8
+    {
+        LOOTSPEC_AUTO      = 0,
+        LOOTSPEC_ANY       = 1,
+        LOOTSPEC_MELEE_STR = 2,
+        LOOTSPEC_TANK_STR  = 3,
+        LOOTSPEC_MELEE_AGI = 4,
+        LOOTSPEC_TANK_AGI  = 5,
+        LOOTSPEC_RANGED    = 6,
+        LOOTSPEC_CASTER    = 7,
+        LOOTSPEC_HEALER    = 8
     };
 
     struct StatEval
@@ -331,6 +579,32 @@ namespace GlobalScalingLoot
         uint32 Reference = 0;
     };
 
+    struct PendingPersonalLootData
+    {
+        uint32 CreatureEntry = 0;
+        uint32 MapId = 0;
+        uint8  PoolMode = POOL_DISABLED;
+        uint32 GearLevel = 80;
+        uint32 LevelRange = 4;
+        uint32 MinIlvl = 0;
+        uint32 MaxIlvl = 200;
+        bool   UseWorldCurve = false;
+        bool   OnlyRandGreens = false;
+        uint32 MaxItems = 1;
+        float  ChanceU = 0.0f;
+        float  ChanceR = 0.0f;
+        float  ChanceE = 0.0f;
+        uint8  ArmorFilterMode = 1;
+        bool   MatchClassWeapons = true;
+        bool   PreferSpecStats = true;
+        bool   SendMailIfFull = true;
+        bool   DebugLog = false;
+        bool   HasUnlootedHold = false;
+        std::set<uint32> ExcludedItems;
+        std::unordered_set<uint64> AllowedPlayerGuids;
+        std::unordered_set<uint64> ClaimedPlayerGuids;
+    };
+
     // Locks (never nest ConfigRWLock, PoolRWLock, and RuntimeMutex)
     std::shared_mutex ConfigRWLock;
     std::shared_mutex PoolRWLock;
@@ -347,11 +621,13 @@ namespace GlobalScalingLoot
     bool AllowReputationItems = false;
     bool AllowProfessionItems = false;
 
-    // Optional Native Low-Level Equipment Removal
-    bool RemoveNativeEquipOverworld = false;
-    bool RemoveNativeEquipDungeon   = false;
-    bool RemoveNativeEquipRaid      = false;
-    bool RemoveNativeEquipOnlyIfBonusDropped = false;
+    // Optional Native Low-Level Equipment Removal + Protection
+    bool   RemoveNativeEquipOverworld = false;
+    bool   RemoveNativeEquipDungeon   = false;
+    bool   RemoveNativeEquipRaid      = false;
+    bool   RemoveNativeEquipOnlyIfBonusDropped = false;
+    uint32 RemoveNativeEquipMinQuality = 0;
+    std::set<uint32> RemoveNativeEquipProtectedItems;
 
     std::set<uint32> ExcludedMaps;
     std::set<uint32> ExcludedCreatures;
@@ -385,6 +661,27 @@ namespace GlobalScalingLoot
     bool BossEmblemsEnable = true;
     bool BossEmblemsSkipIfAlreadyPresent = true;
     std::vector<BossEmblemRule> BossEmblems;
+
+    // 2c. Personal Loot Config (0=Disabled, 1=On Kill, 2=On Corpse Click)
+    uint8  PersonalLootModeCfg = PLOOT_DISABLED;
+    bool   PersonalLootAffectOverworld = false;
+    bool   PersonalLootAffectDungeons  = true;
+    bool   PersonalLootAffectRaids     = true;
+    bool   PersonalLootBossOnly        = true;
+    bool   PersonalLootAllowSolo       = false;
+    uint8  PersonalLootArmorFilterMode = 1;
+    bool   PersonalLootMatchClassWeapons = true;
+    bool   PersonalLootPreferSpecStats = true;
+    float  PersonalLootChanceMultiplier = 1.0f;
+    uint32 PersonalLootMaxItemsPerPlayer = 1;
+    bool   PersonalLootSendMailIfBagFull = true;
+
+    // 2d. Shared Group Quest Drops Config (non-personal legacy quest items -> personal per group member)
+    bool GroupQuestDropsEnable          = false;
+    bool GroupQuestDropsAffectOverworld = true;
+    bool GroupQuestDropsAffectDungeons  = true;
+    bool GroupQuestDropsAffectRaids     = false;
+    std::set<uint32> GroupQuestDropsExcludedItems;
 
     // 3. Quest Config
     bool   QuestEnable = true;
@@ -421,11 +718,13 @@ namespace GlobalScalingLoot
     // In-memory item pools: Pools[IDX_OVERWORLD/DUNGEON/RAID][Quality 0..4]
     std::vector<PoolItemEntry> Pools[IDX_COUNT][5];
 
-    // Runtime anti-duplication & quest reward tracking (protected strictly by RuntimeMutex)
+    // Runtime state (protected strictly by RuntimeMutex)
     std::unordered_set<uint64> ScheduledCreatures;
     std::unordered_set<uint64> ProcessedCreatures;
     std::unordered_set<uint64> ProcessedChests;
     std::unordered_map<uint64, std::vector<uint32>> PendingQuestRewardItems;
+    std::unordered_map<uint64, PendingPersonalLootData> PendingPersonalLoot;
+    std::unordered_map<uint64, LootSpecOverride> PlayerLootSpecOverrides;
 
     char const* GetArchetypeLabel(StatArchetype arch)
     {
@@ -439,6 +738,33 @@ namespace GlobalScalingLoot
             case ARCH_CASTER_DPS: return "Caster DPS";
             case ARCH_HEALER:     return "Healer";
             default:              return "Unknown";
+        }
+    }
+
+    char const* GetLootSpecOverrideLabel(LootSpecOverride ov)
+    {
+        switch (ov)
+        {
+            case LOOTSPEC_AUTO:      return "Auto (Active Spec)";
+            case LOOTSPEC_ANY:       return "Any (Unfiltered)";
+            case LOOTSPEC_MELEE_STR: return "Melee (Str)";
+            case LOOTSPEC_TANK_STR:  return "Tank (Str)";
+            case LOOTSPEC_MELEE_AGI: return "Melee (Agi)";
+            case LOOTSPEC_TANK_AGI:  return "Tank (Agi)";
+            case LOOTSPEC_RANGED:    return "Ranged (Agi)";
+            case LOOTSPEC_CASTER:    return "Caster DPS";
+            case LOOTSPEC_HEALER:    return "Healer";
+            default:                 return "Auto";
+        }
+    }
+
+    char const* GetPersonalLootModeLabel(uint8 mode)
+    {
+        switch (mode)
+        {
+            case PLOOT_ON_KILL:  return "On Kill";
+            case PLOOT_ON_CLICK: return "On Corpse Click";
+            default:             return "OFF";
         }
     }
 
@@ -542,6 +868,40 @@ namespace GlobalScalingLoot
 
             default:
                 return ARCH_MELEE_STR;
+        }
+    }
+
+    LootSpecOverride GetPlayerLootSpecOverride(Player const* player)
+    {
+        if (!player)
+            return LOOTSPEC_AUTO;
+
+        std::lock_guard<std::mutex> lock(RuntimeMutex);
+        auto it = PlayerLootSpecOverrides.find(player->GetGUID().GetRawValue());
+        return (it != PlayerLootSpecOverrides.end()) ? it->second : LOOTSPEC_AUTO;
+    }
+
+    // Returns false if player explicitly chose ".gsloot lootspec any" (unfiltered stats).
+    bool ResolveEffectiveLootSpec(Player* player, StatArchetype& outArch)
+    {
+        if (!player)
+            return false;
+
+        LootSpecOverride ov = GetPlayerLootSpecOverride(player);
+        switch (ov)
+        {
+            case LOOTSPEC_ANY:       return false;
+            case LOOTSPEC_MELEE_STR: outArch = ARCH_MELEE_STR;  return true;
+            case LOOTSPEC_TANK_STR:  outArch = ARCH_TANK_STR;   return true;
+            case LOOTSPEC_MELEE_AGI: outArch = ARCH_MELEE_AGI;  return true;
+            case LOOTSPEC_TANK_AGI:  outArch = ARCH_TANK_AGI;   return true;
+            case LOOTSPEC_RANGED:    outArch = ARCH_RANGED_AGI; return true;
+            case LOOTSPEC_CASTER:    outArch = ARCH_CASTER_DPS; return true;
+            case LOOTSPEC_HEALER:    outArch = ARCH_HEALER;     return true;
+            case LOOTSPEC_AUTO:
+            default:
+                outArch = DetectPlayerArchetype(player);
+                return true;
         }
     }
 
@@ -882,6 +1242,18 @@ namespace GlobalScalingLoot
             }
         }
 
+        // Slot-specific role hints (Shields for melee DPS, caster Holdables for physical specs)
+        if (proto->Class == ITEM_CLASS_ARMOR)
+        {
+            if (proto->SubClass == ITEM_SUBCLASS_ARMOR_SHIELD &&
+                (arch == ARCH_MELEE_STR || arch == ARCH_MELEE_AGI || arch == ARCH_RANGED_AGI))
+                eval.HasBadStat = true;
+
+            if (proto->InventoryType == INVTYPE_HOLDABLE &&
+                (arch == ARCH_MELEE_STR || arch == ARCH_TANK_STR || arch == ARCH_MELEE_AGI || arch == ARCH_TANK_AGI || arch == ARCH_RANGED_AGI))
+                eval.HasBadStat = true;
+        }
+
         return eval;
     }
 
@@ -936,8 +1308,11 @@ namespace GlobalScalingLoot
         if (!preferSpecStats || !player)
             return Item::GenerateItemRandomPropertyId(itemId);
 
-        StatArchetype arch = DetectPlayerArchetype(player);
-        uint8 playerClass  = player->getClass();
+        StatArchetype arch = ARCH_MELEE_STR;
+        if (!ResolveEffectiveLootSpec(player, arch))
+            return Item::GenerateItemRandomPropertyId(itemId);
+
+        uint8 playerClass = player->getClass();
 
         int32 bestProp  = 0;
         int32 bestTier  = -1;
@@ -1104,6 +1479,8 @@ namespace GlobalScalingLoot
         RemoveNativeEquipDungeon            = sConfigMgr->GetOption<bool>("GlobalScalingLoot.Dungeon.RemoveNativeEquipment", false);
         RemoveNativeEquipRaid               = sConfigMgr->GetOption<bool>("GlobalScalingLoot.Raid.RemoveNativeEquipment", false);
         RemoveNativeEquipOnlyIfBonusDropped = sConfigMgr->GetOption<bool>("GlobalScalingLoot.RemoveNativeEquipment.OnlyIfBonusDropped", false);
+        RemoveNativeEquipMinQuality         = std::min<uint32>(sConfigMgr->GetOption<uint32>("GlobalScalingLoot.RemoveNativeEquipment.MinQuality", 0), 4u);
+        RemoveNativeEquipProtectedItems     = ParseUInt32Set(sConfigMgr->GetOption<std::string>("GlobalScalingLoot.RemoveNativeEquipment.ProtectedItems", ""));
 
         ExcludedMaps      = ParseUInt32Set(sConfigMgr->GetOption<std::string>("GlobalScalingLoot.ExcludedMaps", ""));
         ExcludedCreatures = ParseUInt32Set(sConfigMgr->GetOption<std::string>("GlobalScalingLoot.ExcludedCreatures", ""));
@@ -1174,6 +1551,27 @@ namespace GlobalScalingLoot
         BossEmblemsEnable               = sConfigMgr->GetOption<bool>("GlobalScalingLoot.BossEmblems.Enable", true);
         BossEmblemsSkipIfAlreadyPresent = sConfigMgr->GetOption<bool>("GlobalScalingLoot.BossEmblems.SkipIfAlreadyPresent", true);
         BossEmblems                     = ParseBossEmblems(sConfigMgr->GetOption<std::string>("GlobalScalingLoot.BossEmblems.List", ""));
+
+        // 2c. Personal Loot
+        PersonalLootModeCfg           = static_cast<uint8>(std::min<uint32>(sConfigMgr->GetOption<uint32>("GlobalScalingLoot.PersonalLoot.Mode", 0), 2u));
+        PersonalLootAffectOverworld   = sConfigMgr->GetOption<bool>("GlobalScalingLoot.PersonalLoot.AffectOverworld", false);
+        PersonalLootAffectDungeons    = sConfigMgr->GetOption<bool>("GlobalScalingLoot.PersonalLoot.AffectDungeons", true);
+        PersonalLootAffectRaids       = sConfigMgr->GetOption<bool>("GlobalScalingLoot.PersonalLoot.AffectRaids", true);
+        PersonalLootBossOnly          = sConfigMgr->GetOption<bool>("GlobalScalingLoot.PersonalLoot.BossOnly", true);
+        PersonalLootAllowSolo         = sConfigMgr->GetOption<bool>("GlobalScalingLoot.PersonalLoot.AllowSolo", false);
+        PersonalLootArmorFilterMode   = static_cast<uint8>(std::min<uint32>(sConfigMgr->GetOption<uint32>("GlobalScalingLoot.PersonalLoot.ArmorFilterMode", 1), 2u));
+        PersonalLootMatchClassWeapons = sConfigMgr->GetOption<bool>("GlobalScalingLoot.PersonalLoot.MatchClassWeapons", true);
+        PersonalLootPreferSpecStats   = sConfigMgr->GetOption<bool>("GlobalScalingLoot.PersonalLoot.PreferSpecStats", true);
+        PersonalLootChanceMultiplier  = std::clamp(sConfigMgr->GetOption<float>("GlobalScalingLoot.PersonalLoot.ChanceMultiplier", 1.0f), 0.01f, 10.0f);
+        PersonalLootMaxItemsPerPlayer = std::clamp<uint32>(sConfigMgr->GetOption<uint32>("GlobalScalingLoot.PersonalLoot.MaxItemsPerPlayer", 1), 1u, 4u);
+        PersonalLootSendMailIfBagFull = sConfigMgr->GetOption<bool>("GlobalScalingLoot.PersonalLoot.SendMailIfBagFull", true);
+
+        // 2d. Shared Group Quest Drops
+        GroupQuestDropsEnable          = sConfigMgr->GetOption<bool>("GlobalScalingLoot.GroupQuestDrops.Enable", false);
+        GroupQuestDropsAffectOverworld = sConfigMgr->GetOption<bool>("GlobalScalingLoot.GroupQuestDrops.AffectOverworld", true);
+        GroupQuestDropsAffectDungeons  = sConfigMgr->GetOption<bool>("GlobalScalingLoot.GroupQuestDrops.AffectDungeons", true);
+        GroupQuestDropsAffectRaids     = sConfigMgr->GetOption<bool>("GlobalScalingLoot.GroupQuestDrops.AffectRaids", false);
+        GroupQuestDropsExcludedItems   = ParseUInt32Set(sConfigMgr->GetOption<std::string>("GlobalScalingLoot.GroupQuestDrops.ExcludedItems", ""));
 
         // 3. Quests
         QuestEnable                 = sConfigMgr->GetOption<bool>("GlobalScalingLoot.Quest.Enable", true);
@@ -1622,6 +2020,112 @@ namespace GlobalScalingLoot
         return candidates[urand(0, static_cast<uint32>(candidates.size() - 1))];
     }
 
+    // Rolls a class/armor/weapon/spec-aware personal item from the selected pool(s).
+    // Preserves item-level variety across [minIlvl .. maxIlvl] while prioritizing spec-matched items.
+    uint32 RollPersonalItemFromPools(
+        Player* player,
+        uint8 poolMode,
+        uint8 quality,
+        uint32 targetLevel,
+        uint32 levelRange,
+        uint32 minIlvl,
+        uint32 maxIlvl,
+        bool useWorldDropIlvlCap,
+        bool onlyRandomEnchantGreens,
+        uint8 armorFilterMode,
+        bool matchClassWeapons,
+        bool preferSpecStats,
+        std::set<uint32> const& excludedItems)
+    {
+        if (!player || !ArePoolsBuilt.load(std::memory_order_acquire) || poolMode == POOL_DISABLED || quality >= 5)
+            return 0;
+
+        std::vector<uint8> indices;
+        CollectActivePoolIndices(poolMode, indices);
+        if (indices.empty())
+            return 0;
+
+        uint32 minReqLvl = (targetLevel > levelRange) ? (targetLevel - levelRange) : 1u;
+        uint32 effectiveMaxIlvl = maxIlvl;
+        if (useWorldDropIlvlCap)
+        {
+            uint32 curveCap = ComputeWorldDropIlvlCap(targetLevel);
+            effectiveMaxIlvl = (maxIlvl > 0) ? std::min(curveCap, maxIlvl) : curveCap;
+        }
+
+        StatArchetype arch = ARCH_MELEE_STR;
+        bool useSpecFilter = preferSpecStats && ResolveEffectiveLootSpec(player, arch);
+        uint8 playerClass  = player->getClass();
+
+        std::vector<uint32> tier2, tier1, tier0;
+        tier2.reserve(128);
+        tier1.reserve(64);
+        tier0.reserve(64);
+
+        {
+            std::shared_lock<std::shared_mutex> poolLock(PoolRWLock);
+
+            auto gather = [&](uint32 lowReqLvl)
+            {
+                tier2.clear();
+                tier1.clear();
+                tier0.clear();
+
+                for (uint8 pIdx : indices)
+                {
+                    for (PoolItemEntry const& e : Pools[pIdx][quality])
+                    {
+                        if (excludedItems.count(e.ItemId) > 0)
+                            continue;
+                        if (quality == ITEM_QUALITY_UNCOMMON && pIdx == IDX_OVERWORLD && onlyRandomEnchantGreens && !e.HasRandomEnchant)
+                            continue;
+                        if (e.RequiredLevel > targetLevel || e.RequiredLevel < lowReqLvl)
+                            continue;
+                        if (minIlvl > 0 && e.ItemLevel < minIlvl)
+                            continue;
+                        if (effectiveMaxIlvl > 0 && e.ItemLevel > effectiveMaxIlvl)
+                            continue;
+
+                        ItemTemplate const* proto = sObjectMgr->GetItemTemplate(e.ItemId);
+                        if (!proto || !IsItemAllowedForPersonalLoot(proto, player, armorFilterMode, matchClassWeapons))
+                            continue;
+
+                        if (!useSpecFilter)
+                        {
+                            tier2.push_back(e.ItemId);
+                            continue;
+                        }
+
+                        StatEval ev = EvaluateItemTemplateForSpec(proto, arch, playerClass);
+                        if (ev.HasBadStat)
+                            tier0.push_back(e.ItemId);
+                        else if (ev.HasGoodStat || e.HasRandomEnchant)
+                            tier2.push_back(e.ItemId);
+                        else
+                            tier1.push_back(e.ItemId);
+                    }
+                }
+            };
+
+            gather(minReqLvl);
+
+            if (tier2.empty() && tier1.empty() && tier0.empty() && minReqLvl > 1u)
+            {
+                uint32 widerMin = (minReqLvl > 10u) ? (minReqLvl - 10u) : 1u;
+                gather(widerMin);
+            }
+        }
+
+        if (!tier2.empty())
+            return tier2[urand(0, static_cast<uint32>(tier2.size() - 1))];
+        if (!tier1.empty())
+            return tier1[urand(0, static_cast<uint32>(tier1.size() - 1))];
+        if (!tier0.empty())
+            return tier0[urand(0, static_cast<uint32>(tier0.size() - 1))];
+
+        return 0;
+    }
+
     // Finds the closest matching equipment (same Class, SubClass, normalized Slot, Quality)
     // at or below the player's level / ilvl cap for scaled quest rewards, prioritizing spec-appropriate stats.
     uint32 FindMatchingQuestItem(
@@ -1651,7 +2155,8 @@ namespace GlobalScalingLoot
         uint32 curveCap = ComputeWorldDropIlvlCap(targetLevel);
         uint32 effectiveMaxIlvl = (configMaxIlvl > 0) ? std::min(curveCap, configMaxIlvl) : curveCap;
 
-        StatArchetype arch = (preferSpecStats && player) ? DetectPlayerArchetype(player) : ARCH_MELEE_STR;
+        StatArchetype arch = ARCH_MELEE_STR;
+        bool useSpecFilter = preferSpecStats && player && ResolveEffectiveLootSpec(player, arch);
         uint8 playerClass  = player ? player->getClass() : 0;
 
         std::vector<uint32> bestTierIds;
@@ -1681,7 +2186,7 @@ namespace GlobalScalingLoot
                     if (e.ItemLevel > effectiveMaxIlvl || e.ItemLevel <= origProto->ItemLevel)
                         continue;
 
-                    ItemTemplate const* candProto = (respectFactionClass || preferSpecStats)
+                    ItemTemplate const* candProto = (respectFactionClass || useSpecFilter)
                         ? sObjectMgr->GetItemTemplate(e.ItemId)
                         : nullptr;
 
@@ -1696,7 +2201,7 @@ namespace GlobalScalingLoot
                     //   1 = Neutral (e.g. pure Stamina or statless grey/white gear)
                     //   0 = Off-spec fixed stats (fallback only if no Tier 1/2 candidate exists)
                     int32 matchTier = 2;
-                    if (preferSpecStats && candProto && player)
+                    if (useSpecFilter && candProto && player)
                     {
                         StatEval ev = EvaluateItemTemplateForSpec(candProto, arch, playerClass);
                         if (ev.HasBadStat)
@@ -1739,7 +2244,7 @@ namespace GlobalScalingLoot
         return 0;
     }
 
-    // Collects all players eligible for personal currency/emblem rewards or BoP group trade window
+    // Collects all players eligible for personal loot, currency/emblem rewards, or BoP group trade window
     void CollectEligibleLooters(WorldObject const* lootSource, Player* fallbackPlayer, Group* group, std::vector<Player*>& outPlayers)
     {
         outPlayers.clear();
@@ -1795,6 +2300,134 @@ namespace GlobalScalingLoot
         CollectEligibleLooters(lootSource, fallbackPlayer, group, eligible);
         for (Player* p : eligible)
             GrantCurrencyOrItem(p, itemId, count);
+    }
+
+    bool GrantPersonalLootItem(Player* player, uint32 itemId, bool sendMailIfFull, bool preferSpecStats)
+    {
+        if (!player || itemId == 0)
+            return false;
+
+        int32 randomProp = RollSpecMatchedRandomProperty(itemId, player, preferSpecStats);
+        ItemPosCountVec dest;
+        InventoryResult msg = player->CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, itemId, 1u);
+        if (msg == EQUIP_ERR_OK)
+        {
+            if (Item* item = player->StoreNewItem(dest, itemId, true, randomProp))
+            {
+                player->SendNewItem(item, 1, true, false);
+                return true;
+            }
+            return false;
+        }
+
+        if (sendMailIfFull)
+        {
+            if (Item* mailItem = Item::CreateItem(itemId, 1, player))
+            {
+                if (randomProp != 0)
+                    mailItem->SetItemRandomProperties(randomProp);
+
+                CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
+                mailItem->SaveToDB(trans);
+                MailDraft("Personal Loot Reward", "Your bags were full when receiving personal loot. Here is your equipment drop.")
+                    .AddItem(mailItem)
+                    .SendMailTo(trans, MailReceiver(player, player->GetGUID().GetCounter()), MailSender(MAIL_NORMAL, 0, MAIL_STATIONERY_DEFAULT));
+                CharacterDatabase.CommitTransaction(trans);
+
+                if (WorldSession* session = player->GetSession())
+                    ChatHandler(session).PSendSysMessage("Global Scaling Loot: Your bags were full; your personal loot item has been sent by mail.");
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // Rolls and grants personal loot for a single player using snapshotted kill parameters.
+    uint32 DistributePersonalLootToPlayer(Player* player, PendingPersonalLootData const& data)
+    {
+        if (!player || !player->IsInWorld() || data.PoolMode == POOL_DISABLED || data.MaxItems == 0)
+            return 0;
+
+        uint32 granted = 0;
+        for (uint32 rollIdx = 0; rollIdx < data.MaxItems; ++rollIdx)
+        {
+            uint8 rolledQuality = 255;
+
+            if (data.ChanceE > 0.0f && roll_chance_f(data.ChanceE))
+                rolledQuality = ITEM_QUALITY_EPIC;
+            else if (data.ChanceR > 0.0f && roll_chance_f(data.ChanceR))
+                rolledQuality = ITEM_QUALITY_RARE;
+            else if (data.ChanceU > 0.0f && roll_chance_f(data.ChanceU))
+                rolledQuality = ITEM_QUALITY_UNCOMMON;
+
+            if (rolledQuality == 255)
+                continue;
+
+            uint32 itemId = RollPersonalItemFromPools(
+                player, data.PoolMode, rolledQuality,
+                data.GearLevel, data.LevelRange,
+                data.MinIlvl, data.MaxIlvl,
+                data.UseWorldCurve, data.OnlyRandGreens,
+                data.ArmorFilterMode, data.MatchClassWeapons,
+                data.PreferSpecStats, data.ExcludedItems);
+
+            if (itemId > 0 && GrantPersonalLootItem(player, itemId, data.SendMailIfFull, data.PreferSpecStats))
+            {
+                ++granted;
+                if (data.DebugLog)
+                {
+                    LOG_INFO("module", "mod-global-scaling-loot: PersonalLoot granted item {} ({}) to {} from creature {} (Lv {}, Pool {}).",
+                        itemId, GetQualityLabel(rolledQuality), player->GetName(), data.CreatureEntry, data.GearLevel, data.PoolMode);
+                }
+            }
+        }
+
+        return granted;
+    }
+
+    // Mode 2 (On Corpse Click): triggers personal loot once per (corpse, eligible player) when opening the corpse.
+    void TryClaimPersonalLootOnClick(Player* player, Creature* creature)
+    {
+        if (!player || !creature || creature->IsAlive())
+            return;
+
+        uint64 creatureGuid = creature->GetGUID().GetRawValue();
+        uint64 playerGuid   = player->GetGUID().GetRawValue();
+
+        PendingPersonalLootData snapshot;
+        bool canClaim = false;
+        bool releaseHold = false;
+
+        {
+            std::lock_guard<std::mutex> lock(RuntimeMutex);
+            auto it = PendingPersonalLoot.find(creatureGuid);
+            if (it == PendingPersonalLoot.end())
+                return;
+
+            PendingPersonalLootData& entry = it->second;
+            if (entry.AllowedPlayerGuids.count(playerGuid) == 0)
+                return;
+            if (!entry.ClaimedPlayerGuids.insert(playerGuid).second)
+                return; // Already claimed by this player
+
+            snapshot = entry;
+            canClaim = true;
+
+            if (entry.ClaimedPlayerGuids.size() >= entry.AllowedPlayerGuids.size())
+            {
+                releaseHold = entry.HasUnlootedHold;
+                PendingPersonalLoot.erase(it);
+            }
+        }
+
+        if (canClaim)
+        {
+            DistributePersonalLootToPlayer(player, snapshot);
+
+            if (releaseHold && creature->loot.unlootedCount > 0)
+                --creature->loot.unlootedCount;
+        }
     }
 
     // Finalizes group threshold & allowed looters on a newly appended LootItem
@@ -1925,8 +2558,13 @@ namespace GlobalScalingLoot
     }
 
     // Removes native low-level Weapons/Armor from indices [0 .. nativeItemCount) safely.
-    // Preserves quest items, legendaries, mounts, recipes, reagents, junk, emblems, and money.
-    uint32 RemoveNativeEquipmentFromLoot(Loot* loot, size_t nativeItemCount, bool beforeGroupLoot)
+    // Preserves quest items, legendaries, ProtectedItems, items below MinQuality, mounts, recipes, reagents, junk, emblems, and money.
+    uint32 RemoveNativeEquipmentFromLoot(
+        Loot* loot,
+        size_t nativeItemCount,
+        bool beforeGroupLoot,
+        uint32 minQuality,
+        std::set<uint32> const& protectedItems)
     {
         if (!loot || nativeItemCount == 0)
             return 0;
@@ -1938,6 +2576,24 @@ namespace GlobalScalingLoot
 
         uint32 removedCount = 0;
 
+        auto shouldRemove = [&](LootItem const& li) -> bool
+        {
+            if (li.is_looted || li.is_blocked || li.needs_quest)
+                return false;
+            if (protectedItems.count(li.itemid) > 0)
+                return false;
+
+            ItemTemplate const* proto = sObjectMgr->GetItemTemplate(li.itemid);
+            if (!proto || !IsEquippableGear(proto))
+                return false;
+            if (proto->Quality < minQuality || proto->Quality >= ITEM_QUALITY_LEGENDARY)
+                return false;
+            if (proto->StartQuest > 0 || proto->Bonding == BIND_QUEST_ITEM)
+                return false;
+
+            return true;
+        };
+
         if (canSafelyErase)
         {
             // Iterate backward so erasing preserves indices < i
@@ -1945,13 +2601,7 @@ namespace GlobalScalingLoot
             {
                 size_t i = idx - 1;
                 LootItem const& li = loot->items[i];
-                if (li.is_looted || li.is_blocked || li.needs_quest)
-                    continue;
-
-                ItemTemplate const* proto = sObjectMgr->GetItemTemplate(li.itemid);
-                if (!proto || !IsEquippableGear(proto))
-                    continue;
-                if (proto->Quality >= ITEM_QUALITY_LEGENDARY || proto->StartQuest > 0 || proto->Bonding == BIND_QUEST_ITEM)
+                if (!shouldRemove(li))
                     continue;
 
                 if (!li.freeforall && li.conditions.empty() && loot->unlootedCount > 0)
@@ -1974,13 +2624,7 @@ namespace GlobalScalingLoot
             for (size_t i = 0; i < limit; ++i)
             {
                 LootItem& li = loot->items[i];
-                if (li.is_looted || li.is_blocked || li.needs_quest)
-                    continue;
-
-                ItemTemplate const* proto = sObjectMgr->GetItemTemplate(li.itemid);
-                if (!proto || !IsEquippableGear(proto))
-                    continue;
-                if (proto->Quality >= ITEM_QUALITY_LEGENDARY || proto->StartQuest > 0 || proto->Bonding == BIND_QUEST_ITEM)
+                if (!shouldRemove(li))
                     continue;
 
                 if (!li.freeforall && li.conditions.empty() && loot->unlootedCount > 0)
@@ -2119,6 +2763,8 @@ namespace GlobalScalingLoot
 
         bool removeNativeEquip = false;
         bool removeNativeOnlyIfBonus = false;
+        uint32 removeNativeMinQuality = 0;
+        std::set<uint32> protectedNativeItemsCopy;
 
         bool dynEnable = false;
         uint8 poolMode = POOL_DISABLED;
@@ -2131,6 +2777,17 @@ namespace GlobalScalingLoot
         bool bossEmblemsEnable = false;
         bool bossEmblemsSkipDup = true;
         std::vector<BossEmblemRule> matchedEmblemRules;
+
+        uint8  pLootMode = PLOOT_DISABLED;
+        bool   pLootEnvEnabled = false;
+        bool   pLootBossOnly = true;
+        bool   pLootAllowSolo = false;
+        uint8  pLootArmorMode = 1;
+        bool   pLootMatchWeapons = true;
+        bool   pLootPreferSpec = true;
+        float  pLootChanceMult = 1.0f;
+        uint32 pLootMaxPerPlayer = 1;
+        bool   pLootMailFull = true;
 
         bool isBoss = (cInfo->rank == 3 || cInfo->rank == 2 || creature->IsDungeonBoss() || creature->isWorldBoss() || ((cInfo->type_flags & 0x00000004) != 0));
 
@@ -2147,15 +2804,36 @@ namespace GlobalScalingLoot
             isExcluded = (ExcludedMaps.count(mapId) > 0) ||
                          (ExcludedCreatures.count(masterEntry) > 0) ||
                          (ExcludedCreatures.count(templateEntry) > 0);
-            excludedItemsCopy = ExcludedItems;
+            excludedItemsCopy        = ExcludedItems;
+            protectedNativeItemsCopy = RemoveNativeEquipProtectedItems;
+            removeNativeMinQuality   = RemoveNativeEquipMinQuality;
 
             removeNativeOnlyIfBonus = RemoveNativeEquipOnlyIfBonusDropped;
             if (!isDungeon && !isRaid)
+            {
                 removeNativeEquip = RemoveNativeEquipOverworld;
+                pLootEnvEnabled   = PersonalLootAffectOverworld;
+            }
             else if (isRaid)
+            {
                 removeNativeEquip = RemoveNativeEquipRaid;
+                pLootEnvEnabled   = PersonalLootAffectRaids;
+            }
             else
+            {
                 removeNativeEquip = RemoveNativeEquipDungeon;
+                pLootEnvEnabled   = PersonalLootAffectDungeons;
+            }
+
+            pLootMode         = PersonalLootModeCfg;
+            pLootBossOnly     = PersonalLootBossOnly;
+            pLootAllowSolo    = PersonalLootAllowSolo;
+            pLootArmorMode    = PersonalLootArmorFilterMode;
+            pLootMatchWeapons = PersonalLootMatchClassWeapons;
+            pLootPreferSpec   = PersonalLootPreferSpecStats;
+            pLootChanceMult   = PersonalLootChanceMultiplier;
+            pLootMaxPerPlayer = PersonalLootMaxItemsPerPlayer;
+            pLootMailFull     = PersonalLootSendMailIfBagFull;
 
             // Check CreatureOverrides (bypasses dynamic restrictions!)
             coEnable      = CreatureOverridesEnable;
@@ -2260,6 +2938,7 @@ namespace GlobalScalingLoot
         size_t const nativeItemCount = loot->items.size();
         uint32 totalBonusItemsAdded = 0;
         bool donorGrantedEmblem = false;
+        bool hasPendingClickPersonalLoot = false;
 
         // Branch A: Creature-to-Creature Donor Overrides (BYPASSES dynamic limits)
         if (coEnable && !matchedOverrides.empty())
@@ -2319,37 +2998,128 @@ namespace GlobalScalingLoot
             }
         }
 
-        // Branch C: Dynamic Pool Loot
+        // Branch C: Dynamic Pool Loot (Shared Corpse Loot OR Personal Loot Mode 1 / Mode 2)
         int32 const delta = static_cast<int32>(liveLevel) - static_cast<int32>(nativeMaxLvl);
         bool const isScaledForDynamic = !isExcluded && (gearLevel >= minLvl) && (gearLevel <= maxLvl) && (delta >= static_cast<int32>(minDelta));
 
         if (isScaledForDynamic && dynEnable && poolMode != POOL_DISABLED && maxItems > 0)
         {
-            for (uint32 rollIdx = 0; rollIdx < maxItems; ++rollIdx)
+            bool usePersonalLoot = (pLootMode != PLOOT_DISABLED) &&
+                                   pLootEnvEnabled &&
+                                   (!pLootBossOnly || isBoss) &&
+                                   (pLootAllowSolo || recipientGroup != nullptr);
+
+            if (usePersonalLoot)
             {
-                uint8 rolledQuality = 255;
+                std::vector<Player*> eligible;
+                CollectEligibleLooters(creature, lootPlayer, recipientGroup, eligible);
 
-                if (chanceE > 0.0f && roll_chance_f(chanceE))
-                    rolledQuality = ITEM_QUALITY_EPIC;
-                else if (chanceR > 0.0f && roll_chance_f(chanceR))
-                    rolledQuality = ITEM_QUALITY_RARE;
-                else if (chanceU > 0.0f && roll_chance_f(chanceU))
-                    rolledQuality = ITEM_QUALITY_UNCOMMON;
-
-                if (rolledQuality == 255)
-                    continue;
-
-                uint32 itemId = RollItemFromPools(
-                    poolMode, rolledQuality, gearLevel, lvlRange,
-                    minIlvl, maxIlvl, useWorldCurve, onlyRandGreens, excludedItemsCopy);
-
-                if (itemId > 0 && InjectItemIntoLoot(loot, itemId, creature, lootPlayer, recipientGroup))
+                if (!eligible.empty())
                 {
-                    ++totalBonusItemsAdded;
-                    if (debugLog)
+                    PendingPersonalLootData pData;
+                    pData.CreatureEntry     = masterEntry;
+                    pData.MapId             = mapId;
+                    pData.PoolMode          = poolMode;
+                    pData.GearLevel         = gearLevel;
+                    pData.LevelRange        = lvlRange;
+                    pData.MinIlvl           = minIlvl;
+                    pData.MaxIlvl           = maxIlvl;
+                    pData.UseWorldCurve     = useWorldCurve;
+                    pData.OnlyRandGreens    = onlyRandGreens;
+                    pData.MaxItems          = std::min(maxItems, pLootMaxPerPlayer);
+                    pData.ChanceU           = std::clamp(chanceU * pLootChanceMult, 0.0f, 100.0f);
+                    pData.ChanceR           = std::clamp(chanceR * pLootChanceMult, 0.0f, 100.0f);
+                    pData.ChanceE           = std::clamp(chanceE * pLootChanceMult, 0.0f, 100.0f);
+                    pData.ArmorFilterMode   = pLootArmorMode;
+                    pData.MatchClassWeapons = pLootMatchWeapons;
+                    pData.PreferSpecStats   = pLootPreferSpec;
+                    pData.SendMailIfFull    = pLootMailFull;
+                    pData.DebugLog          = debugLog;
+                    pData.ExcludedItems     = excludedItemsCopy;
+
+                    if (pLootMode == PLOOT_ON_KILL)
                     {
-                        LOG_INFO("module", "mod-global-scaling-loot: Injected dynamic item {} ({}) into {} (Native {} -> Live {}, Pool {}).",
-                            itemId, GetQualityLabel(rolledQuality), masterEntry, nativeMaxLvl, liveLevel, poolMode);
+                        for (Player* member : eligible)
+                            totalBonusItemsAdded += DistributePersonalLootToPlayer(member, pData);
+                    }
+                    else if (pLootMode == PLOOT_ON_CLICK)
+                    {
+                        for (Player* member : eligible)
+                            pData.AllowedPlayerGuids.insert(member->GetGUID().GetRawValue());
+
+                        // Keep loot->isLooted() false until all eligible members claim (or 120s timeout)
+                        // so DoLootRelease does not strip UNIT_DYNFLAG_LOOTABLE after the first player closes the window.
+                        if (loot->unlootedCount < 255)
+                        {
+                            ++loot->unlootedCount;
+                            pData.HasUnlootedHold = true;
+                        }
+
+                        {
+                            std::lock_guard<std::mutex> lock(RuntimeMutex);
+                            PendingPersonalLoot[guid] = std::move(pData);
+                        }
+                        hasPendingClickPersonalLoot = true;
+
+                        // Safety expiration (120s) so an AFK member never blocks skinning indefinitely
+                        creature->m_Events.AddEvent(new GlobalScalingLootBasicEvent(
+                            [creature, guid]()
+                            {
+                                bool hadHold = false;
+                                {
+                                    std::lock_guard<std::mutex> lock(RuntimeMutex);
+                                    auto it = PendingPersonalLoot.find(guid);
+                                    if (it != PendingPersonalLoot.end())
+                                    {
+                                        hadHold = it->second.HasUnlootedHold;
+                                        PendingPersonalLoot.erase(it);
+                                    }
+                                }
+
+                                if (hadHold && creature && creature->IsInWorld() && !creature->IsAlive())
+                                {
+                                    if (creature->loot.unlootedCount > 0)
+                                        --creature->loot.unlootedCount;
+                                    if (creature->loot.isLooted() && creature->loot.quest_items.empty() &&
+                                        creature->HasDynamicFlag(UNIT_DYNFLAG_LOOTABLE))
+                                    {
+                                        creature->RemoveDynamicFlag(UNIT_DYNFLAG_LOOTABLE);
+                                    }
+                                }
+                            }
+                        ), creature->m_Events.CalculateTime(120000));
+                    }
+                }
+            }
+            else
+            {
+                // Classic shared corpse loot (with native Group/Raid rolls)
+                for (uint32 rollIdx = 0; rollIdx < maxItems; ++rollIdx)
+                {
+                    uint8 rolledQuality = 255;
+
+                    if (chanceE > 0.0f && roll_chance_f(chanceE))
+                        rolledQuality = ITEM_QUALITY_EPIC;
+                    else if (chanceR > 0.0f && roll_chance_f(chanceR))
+                        rolledQuality = ITEM_QUALITY_RARE;
+                    else if (chanceU > 0.0f && roll_chance_f(chanceU))
+                        rolledQuality = ITEM_QUALITY_UNCOMMON;
+
+                    if (rolledQuality == 255)
+                        continue;
+
+                    uint32 itemId = RollItemFromPools(
+                        poolMode, rolledQuality, gearLevel, lvlRange,
+                        minIlvl, maxIlvl, useWorldCurve, onlyRandGreens, excludedItemsCopy);
+
+                    if (itemId > 0 && InjectItemIntoLoot(loot, itemId, creature, lootPlayer, recipientGroup))
+                    {
+                        ++totalBonusItemsAdded;
+                        if (debugLog)
+                        {
+                            LOG_INFO("module", "mod-global-scaling-loot: Injected dynamic item {} ({}) into {} (Native {} -> Live {}, Pool {}).",
+                                itemId, GetQualityLabel(rolledQuality), masterEntry, nativeMaxLvl, liveLevel, poolMode);
+                        }
                     }
                 }
             }
@@ -2360,7 +3130,9 @@ namespace GlobalScalingLoot
         {
             if (!removeNativeOnlyIfBonus || totalBonusItemsAdded > 0)
             {
-                uint32 removed = RemoveNativeEquipmentFromLoot(loot, nativeItemCount, beforeGroupLoot);
+                uint32 removed = RemoveNativeEquipmentFromLoot(
+                    loot, nativeItemCount, beforeGroupLoot,
+                    removeNativeMinQuality, protectedNativeItemsCopy);
                 if (debugLog && removed > 0)
                 {
                     LOG_INFO("module", "mod-global-scaling-loot: Removed {} native equipment item(s) from scaled creature {} (Native {} -> Live {}).",
@@ -2372,12 +3144,13 @@ namespace GlobalScalingLoot
         // Sync lootable sparkle flag on corpse if we ran post-kill before SendLoot
         if (beforeGroupLoot)
         {
-            if (!loot->isLooted() && !creature->HasDynamicFlag(UNIT_DYNFLAG_LOOTABLE) &&
+            bool shouldBeLootable = hasPendingClickPersonalLoot || !loot->isLooted() || !loot->quest_items.empty();
+            if (shouldBeLootable && !creature->HasDynamicFlag(UNIT_DYNFLAG_LOOTABLE) &&
                 (creature->GetLootRecipient() || creature->GetLootRecipientGroup()))
             {
                 creature->SetDynamicFlag(UNIT_DYNFLAG_LOOTABLE);
             }
-            else if (loot->isLooted() && loot->quest_items.empty() && creature->HasDynamicFlag(UNIT_DYNFLAG_LOOTABLE))
+            else if (!shouldBeLootable && creature->HasDynamicFlag(UNIT_DYNFLAG_LOOTABLE))
             {
                 creature->RemoveDynamicFlag(UNIT_DYNFLAG_LOOTABLE);
             }
@@ -2602,6 +3375,7 @@ void GlobalScalingLoot_CreatureScript::OnCreatureRemoveWorld(Creature* creature)
     std::lock_guard<std::mutex> lock(GlobalScalingLoot::RuntimeMutex);
     GlobalScalingLoot::ScheduledCreatures.erase(guid);
     GlobalScalingLoot::ProcessedCreatures.erase(guid);
+    GlobalScalingLoot::PendingPersonalLoot.erase(guid);
 }
 
 GlobalScalingLoot_UnitScript::GlobalScalingLoot_UnitScript()
@@ -2618,6 +3392,7 @@ void GlobalScalingLoot_UnitScript::OnUnitEnterCombat(Unit* unit, Unit* /*attacke
         std::lock_guard<std::mutex> lock(GlobalScalingLoot::RuntimeMutex);
         GlobalScalingLoot::ScheduledCreatures.erase(guid);
         GlobalScalingLoot::ProcessedCreatures.erase(guid);
+        GlobalScalingLoot::PendingPersonalLoot.erase(guid);
     }
 }
 
@@ -2625,7 +3400,7 @@ GlobalScalingLoot_PlayerScript::GlobalScalingLoot_PlayerScript()
     : PlayerScript("GlobalScalingLoot_PlayerScript") {}
 
 // Runs right as a creature dies; schedules a 1ms event right after Unit::Kill finishes FillLoot
-// so scaled items, emblems, and native equipment removal are applied BEFORE GroupLoot / NeedBeforeGreed!
+// so scaled items, emblems, Personal Loot, and native equipment removal are applied BEFORE GroupLoot / NeedBeforeGreed!
 void GlobalScalingLoot_PlayerScript::OnPlayerCreatureKillCredit(Player* player, Creature* killed)
 {
     if (!player || !killed || !killed->IsInWorld())
@@ -2675,6 +3450,62 @@ void GlobalScalingLoot_PlayerScript::OnPlayerCreatureKillCredit(Player* player, 
     ), killed->m_Events.CalculateTime(1));
 }
 
+// Optional QoL: makes legacy non-personal quest drop items lootable by every eligible group member (freeforall = true).
+// Safeguarded: ignores solo play, follow_loot_rules drops, quest starters (boss heads), legendaries, BGs, and raids by default.
+void GlobalScalingLoot_PlayerScript::OnPlayerBeforeFillQuestLootItem(Player* player, LootItem& item)
+{
+    if (!player || !player->GetGroup())
+        return;
+
+    if (!item.needs_quest || item.freeforall || item.follow_loot_rules)
+        return;
+
+    Map const* map = player->FindMap();
+    if (!map)
+        return;
+
+    bool isDungeon = false, isRaid = false, isBattleground = false;
+    GlobalScalingLoot::GetMapEnv(map, isDungeon, isRaid, isBattleground);
+    if (isBattleground)
+        return;
+
+    uint32 mapId = map->GetId();
+    GlobalScalingLoot::EnsureConfigLoaded();
+
+    bool allowed = false;
+    {
+        std::shared_lock<std::shared_mutex> cfgLock(GlobalScalingLoot::ConfigRWLock);
+        if (!GlobalScalingLoot::Enable || !GlobalScalingLoot::GroupQuestDropsEnable)
+            return;
+
+        if (GlobalScalingLoot::ExcludedMaps.count(mapId) > 0)
+            return;
+        if (GlobalScalingLoot::ExcludedItems.count(item.itemid) > 0 ||
+            GlobalScalingLoot::GroupQuestDropsExcludedItems.count(item.itemid) > 0)
+            return;
+
+        if (isRaid)
+            allowed = GlobalScalingLoot::GroupQuestDropsAffectRaids;
+        else if (isDungeon)
+            allowed = GlobalScalingLoot::GroupQuestDropsAffectDungeons;
+        else
+            allowed = GlobalScalingLoot::GroupQuestDropsAffectOverworld;
+    }
+
+    if (!allowed)
+        return;
+
+    ItemTemplate const* proto = sObjectMgr->GetItemTemplate(item.itemid);
+    if (!proto)
+        return;
+
+    // Strict safeguards: never duplicate quest-starter drops (e.g. Boss Heads) or Legendaries
+    if (proto->StartQuest > 0 || proto->Quality >= ITEM_QUALITY_LEGENDARY)
+        return;
+
+    item.freeforall = true;
+}
+
 void GlobalScalingLoot_PlayerScript::OnPlayerBeforeSendLoot(Player* player, ObjectGuid lootGuid, Loot* loot)
 {
     if (!player || !loot || lootGuid.IsEmpty())
@@ -2687,12 +3518,17 @@ void GlobalScalingLoot_PlayerScript::OnPlayerBeforeSendLoot(Player* player, Obje
 
     if (lootGuid.IsCreature())
     {
-        // Only act on corpse loot (never pickpocketing or skinning); fallback if not yet processed pre-roll
+        // Only act on corpse loot (never pickpocketing or skinning)
         if (loot->loot_type != LOOT_CORPSE)
             return;
 
         if (Creature* creature = map->GetCreature(lootGuid))
+        {
+            // Fallback if player clicked on the exact kill tick before the 1ms event ran
             GlobalScalingLoot::ProcessCreatureLoot(player, creature, loot, false);
+            // Mode 2 (Personal Loot On Corpse Click): claim personal item once per player
+            GlobalScalingLoot::TryClaimPersonalLootOnClick(player, creature);
+        }
     }
     else if (lootGuid.IsGameObject())
     {
@@ -2843,10 +3679,12 @@ void GlobalScalingLoot_PlayerScript::OnPlayerCompleteQuest(Player* player, Quest
             GlobalScalingLoot::GrantScaledQuestItem(player, matchedId, mailFull, preferSpec);
             if (debugLog)
             {
+                GlobalScalingLoot::StatArchetype arch = GlobalScalingLoot::ARCH_MELEE_STR;
+                char const* specLabel = GlobalScalingLoot::ResolveEffectiveLootSpec(player, arch)
+                    ? GlobalScalingLoot::GetArchetypeLabel(arch)
+                    : "Any";
                 LOG_INFO("module", "mod-global-scaling-loot: Quest {} (Lv {}) for {} (Lv {}, {}) matched item {} -> bonus item {}.",
-                    quest->GetQuestId(), questLevel, player->GetName(), playerLevel,
-                    GlobalScalingLoot::GetArchetypeLabel(GlobalScalingLoot::DetectPlayerArchetype(player)),
-                    origItemId, matchedId);
+                    quest->GetQuestId(), questLevel, player->GetName(), playerLevel, specLabel, origItemId, matchedId);
             }
         }
     }
@@ -2857,12 +3695,14 @@ void GlobalScalingLoot_PlayerScript::OnPlayerLogout(Player* player)
     if (!player)
         return;
 
+    uint64 guid = player->GetGUID().GetRawValue();
     std::lock_guard<std::mutex> lock(GlobalScalingLoot::RuntimeMutex);
-    GlobalScalingLoot::PendingQuestRewardItems.erase(player->GetGUID().GetRawValue());
+    GlobalScalingLoot::PendingQuestRewardItems.erase(guid);
+    GlobalScalingLoot::PlayerLootSpecOverrides.erase(guid);
 }
 
 //==================================================================================================
-// GM Commands (.gsloot)
+// GM & Player Commands (.gsloot)
 //==================================================================================================
 
 GlobalScalingLoot_CommandScript::GlobalScalingLoot_CommandScript()
@@ -2872,10 +3712,11 @@ ChatCommandTable GlobalScalingLoot_CommandScript::GetCommands() const
 {
     static ChatCommandTable gslootTable =
     {
-        { "info",    HandleInfoCommand,    SEC_PLAYER,        Console::No },
-        { "status",  HandleStatusCommand,  SEC_PLAYER,        Console::No },
-        { "test",    HandleTestCommand,    SEC_ADMINISTRATOR, Console::No },
-        { "rebuild", HandleRebuildCommand, SEC_ADMINISTRATOR, Console::No }
+        { "info",     HandleInfoCommand,     SEC_PLAYER,        Console::No },
+        { "status",   HandleStatusCommand,   SEC_PLAYER,        Console::No },
+        { "lootspec", HandleLootSpecCommand, SEC_PLAYER,        Console::No },
+        { "test",     HandleTestCommand,     SEC_ADMINISTRATOR, Console::No },
+        { "rebuild",  HandleRebuildCommand,  SEC_ADMINISTRATOR, Console::No }
     };
 
     static ChatCommandTable rootTable = { { "gsloot", gslootTable } };
@@ -2888,8 +3729,13 @@ bool GlobalScalingLoot_CommandScript::HandleInfoCommand(ChatHandler* handler)
 
     bool enable, owEnable, qEnable, qSpecStats, coEnable, chEnable, embEnable;
     bool remOW, remDun, remRaid, remOnlyBonus;
-    size_t mapOvCnt, coCnt, chCnt, embCnt;
+    uint32 remMinQual;
+    size_t remProtCnt, mapOvCnt, coCnt, chCnt, embCnt;
     uint32 qMin, qMax;
+    uint8 pMode, pArmor;
+    bool pBossOnly, pSolo, pSpec;
+    bool gqdEnable, gqdOW, gqdDun, gqdRaid;
+
     {
         std::shared_lock<std::shared_mutex> cfgLock(GlobalScalingLoot::ConfigRWLock);
         enable       = GlobalScalingLoot::Enable;
@@ -2905,10 +3751,21 @@ bool GlobalScalingLoot_CommandScript::HandleInfoCommand(ChatHandler* handler)
         remDun       = GlobalScalingLoot::RemoveNativeEquipDungeon;
         remRaid      = GlobalScalingLoot::RemoveNativeEquipRaid;
         remOnlyBonus = GlobalScalingLoot::RemoveNativeEquipOnlyIfBonusDropped;
+        remMinQual   = GlobalScalingLoot::RemoveNativeEquipMinQuality;
+        remProtCnt   = GlobalScalingLoot::RemoveNativeEquipProtectedItems.size();
         mapOvCnt     = GlobalScalingLoot::MapOverrides.size();
         coCnt        = GlobalScalingLoot::CreatureOverrides.size();
         chCnt        = GlobalScalingLoot::ChestOverrides.size();
         embCnt       = GlobalScalingLoot::BossEmblems.size();
+        pMode        = GlobalScalingLoot::PersonalLootModeCfg;
+        pArmor       = GlobalScalingLoot::PersonalLootArmorFilterMode;
+        pBossOnly    = GlobalScalingLoot::PersonalLootBossOnly;
+        pSolo        = GlobalScalingLoot::PersonalLootAllowSolo;
+        pSpec        = GlobalScalingLoot::PersonalLootPreferSpecStats;
+        gqdEnable    = GlobalScalingLoot::GroupQuestDropsEnable;
+        gqdOW        = GlobalScalingLoot::GroupQuestDropsAffectOverworld;
+        gqdDun       = GlobalScalingLoot::GroupQuestDropsAffectDungeons;
+        gqdRaid      = GlobalScalingLoot::GroupQuestDropsAffectRaids;
     }
 
     size_t ow[5], dun[5], raid[5];
@@ -2926,13 +3783,19 @@ bool GlobalScalingLoot_CommandScript::HandleInfoCommand(ChatHandler* handler)
     handler->PSendSysMessage("Status: {} | Overworld: {} | Quests: {} (Lv {}-{}, SpecStats: {}) | MapOverrides: {} | BossEmblems: {} ({} rules)",
         enable ? "ON" : "OFF", owEnable ? "ON" : "OFF", qEnable ? "ON" : "OFF", qMin, qMax, qSpecStats ? "ON" : "OFF",
         mapOvCnt, embEnable ? "ON" : "OFF", embCnt);
+    handler->PSendSysMessage("PersonalLoot: {} (BossOnly: {}, Solo: {}, ArmorMode: {}, SpecStats: {}) | GroupQuestDrops: {} (OW:{} Dun:{} Raid:{})",
+        GlobalScalingLoot::GetPersonalLootModeLabel(pMode), pBossOnly ? "YES" : "NO", pSolo ? "YES" : "NO", pArmor, pSpec ? "ON" : "OFF",
+        gqdEnable ? "ON" : "OFF", gqdOW ? "ON" : "OFF", gqdDun ? "ON" : "OFF", gqdRaid ? "ON" : "OFF");
     if (Player* self = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr)
     {
-        handler->PSendSysMessage("Your detected Quest Spec: {}",
+        GlobalScalingLoot::LootSpecOverride ov = GlobalScalingLoot::GetPlayerLootSpecOverride(self);
+        handler->PSendSysMessage("Your LootSpec: {} (Detected active spec: {})",
+            GlobalScalingLoot::GetLootSpecOverrideLabel(ov),
             GlobalScalingLoot::GetArchetypeLabel(GlobalScalingLoot::DetectPlayerArchetype(self)));
     }
-    handler->PSendSysMessage("RemoveNativeEquipment -> OW: {} | Dun: {} | Raid: {} | OnlyIfBonusDropped: {}",
-        remOW ? "ON" : "OFF", remDun ? "ON" : "OFF", remRaid ? "ON" : "OFF", remOnlyBonus ? "YES" : "NO");
+    handler->PSendSysMessage("RemoveNativeEquipment -> OW: {} | Dun: {} | Raid: {} | OnlyIfBonus: {} | MinQual: {} | Protected: {} item(s)",
+        remOW ? "ON" : "OFF", remDun ? "ON" : "OFF", remRaid ? "ON" : "OFF", remOnlyBonus ? "YES" : "NO",
+        GetQualityLabel(remMinQual), remProtCnt);
     handler->PSendSysMessage("Overrides -> Creatures: {} ({} entries) | Chests: {} ({} entries)",
         coEnable ? "ON" : "OFF", coCnt, chEnable ? "ON" : "OFF", chCnt);
     handler->PSendSysMessage("RAM Pool Overworld BoE -> Grey: {} | White: {} | Green: {} | Blue: {} | Epic: {}",
@@ -2980,6 +3843,55 @@ bool GlobalScalingLoot_CommandScript::HandleStatusCommand(ChatHandler* handler)
     handler->PSendSysMessage("Creature: {} (Entry: {}) | Rank: {} | Native MaxLv: {} | Live Lv: {} (Delta: {:+d})",
         creature->GetName(), creature->GetEntry(), cInfo->rank, nativeMax, liveLvl, delta);
     handler->PSendSysMessage("CreatureOverrides: {} | BossEmblem rules on Map {}: {}", overrideCount, mapId, emblemRuleCount);
+    return true;
+}
+
+bool GlobalScalingLoot_CommandScript::HandleLootSpecCommand(ChatHandler* handler, Optional<std::string> specArg)
+{
+    Player* player = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr;
+    if (!player)
+        return false;
+
+    if (!specArg)
+    {
+        GlobalScalingLoot::LootSpecOverride cur = GlobalScalingLoot::GetPlayerLootSpecOverride(player);
+        handler->PSendSysMessage("Current LootSpec: {} (Detected spec: {})",
+            GlobalScalingLoot::GetLootSpecOverrideLabel(cur),
+            GlobalScalingLoot::GetArchetypeLabel(GlobalScalingLoot::DetectPlayerArchetype(player)));
+        handler->PSendSysMessage("Usage: .gsloot lootspec <auto|any|melee_str|tank_str|melee_agi|tank_agi|ranged|caster|healer>");
+        return true;
+    }
+
+    std::string arg = ToLowerCopy(*specArg);
+    GlobalScalingLoot::LootSpecOverride newSpec = GlobalScalingLoot::LOOTSPEC_AUTO;
+    bool valid = true;
+
+    if (arg == "auto" || arg == "reset")                          newSpec = GlobalScalingLoot::LOOTSPEC_AUTO;
+    else if (arg == "any" || arg == "off" || arg == "none")       newSpec = GlobalScalingLoot::LOOTSPEC_ANY;
+    else if (arg == "melee_str" || arg == "str" || arg == "dps")  newSpec = GlobalScalingLoot::LOOTSPEC_MELEE_STR;
+    else if (arg == "tank_str" || arg == "tank")                  newSpec = GlobalScalingLoot::LOOTSPEC_TANK_STR;
+    else if (arg == "melee_agi" || arg == "agi" || arg == "melee") newSpec = GlobalScalingLoot::LOOTSPEC_MELEE_AGI;
+    else if (arg == "tank_agi" || arg == "bear")                  newSpec = GlobalScalingLoot::LOOTSPEC_TANK_AGI;
+    else if (arg == "ranged" || arg == "hunter")                  newSpec = GlobalScalingLoot::LOOTSPEC_RANGED;
+    else if (arg == "caster" || arg == "spell")                   newSpec = GlobalScalingLoot::LOOTSPEC_CASTER;
+    else if (arg == "healer" || arg == "heal")                    newSpec = GlobalScalingLoot::LOOTSPEC_HEALER;
+    else                                                          valid = false;
+
+    if (!valid)
+    {
+        handler->PSendSysMessage("Unknown loot spec '{}'. Valid options: auto, any, melee_str, tank_str, melee_agi, tank_agi, ranged, caster, healer.", *specArg);
+        return false;
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(GlobalScalingLoot::RuntimeMutex);
+        if (newSpec == GlobalScalingLoot::LOOTSPEC_AUTO)
+            GlobalScalingLoot::PlayerLootSpecOverrides.erase(player->GetGUID().GetRawValue());
+        else
+            GlobalScalingLoot::PlayerLootSpecOverrides[player->GetGUID().GetRawValue()] = newSpec;
+    }
+
+    handler->PSendSysMessage("Global Scaling Loot: LootSpec set to {}.", GlobalScalingLoot::GetLootSpecOverrideLabel(newSpec));
     return true;
 }
 
