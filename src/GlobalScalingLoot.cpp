@@ -3080,10 +3080,11 @@ namespace GlobalScalingLoot
                                 {
                                     if (creature->loot.unlootedCount > 0)
                                         --creature->loot.unlootedCount;
-                                    if (creature->loot.isLooted() && creature->loot.quest_items.empty() &&
-                                        creature->HasDynamicFlag(UNIT_DYNFLAG_LOOTABLE))
+                                    if (creature->loot.isLooted() && creature->loot.quest_items.empty())
                                     {
-                                        creature->RemoveDynamicFlag(UNIT_DYNFLAG_LOOTABLE);
+                                        if (creature->HasDynamicFlag(UNIT_DYNFLAG_LOOTABLE))
+                                            creature->RemoveDynamicFlag(UNIT_DYNFLAG_LOOTABLE);
+                                        creature->AllLootRemovedFromCorpse();
                                     }
                                 }
                             }
@@ -3153,6 +3154,7 @@ namespace GlobalScalingLoot
             else if (!shouldBeLootable && creature->HasDynamicFlag(UNIT_DYNFLAG_LOOTABLE))
             {
                 creature->RemoveDynamicFlag(UNIT_DYNFLAG_LOOTABLE);
+                creature->AllLootRemovedFromCorpse();
             }
         }
     }
