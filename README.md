@@ -4,9 +4,9 @@
 
 **Standalone companion module for [`mod-global-scaling`](https://github.com/mama128/mod-global-scaling) (AzerothCore 3.3.5a).**
 
-`mod-global-scaling-loot` dynamically enriches scaled PvE content with level-appropriate equipment drops, matching quest rewards, and customizable donor loot overrides — **100% in server RAM, with zero SQL modifications and zero client patches**.
+`mod-global-scaling-loot` dynamically enriches scaled PvE content with level-appropriate equipment drops, native Group/Raid loot roll support, optional boss emblems/badges, matching quest rewards, optional native low-level gear cleanup, and customizable donor loot overrides — **100% in server RAM, with zero SQL modifications and zero client patches**.
 
-> **Zero Hard Dependency:** While designed specifically as the loot companion to `mod-global-scaling`, this module compiles and runs completely independently. It automatically detects scaled creatures by comparing their live level against their native `creature_template` max level, and optionally reads `mod-global-scaling`'s live settings via `sConfigMgr` for chest anti-abuse checks.
+> **Zero Hard Dependency:** While designed specifically as the loot companion to `mod-global-scaling`, this module compiles and runs completely independently. It automatically detects scaled creatures by comparing their live level against their native `creature_template` max level, and optionally reads `mod-global-scaling`'s live settings (`GlobalScaling.Enable`, `BaseLevel`, `ExcludedMaps`, `ForceBossCreatures`) via `sConfigMgr`.
 
 > **Want to scale enemy levels, stats, quest XP, and loot money across Vanilla, TBC, and WotLK?** Check out **[mod-global-scaling](https://github.com/mama128/mod-global-scaling)**.
 >
@@ -19,6 +19,7 @@
 ## 🛡️ Non-Intrusive & Safe In-Memory Architecture
 
 - **Zero Database or Client Modifications:** Everything runs in server memory using read-only startup queries against your existing loot tables. Nothing is written to SQL (`creature_loot_template`, `item_template`, etc.) and no client `.dbc` / MPQ patch is required.
+- **Native Group & Raid Roll Integration:** Creature loot injection and optional native gear cleanup run post-kill on the map thread *before* `Player::SendLoot`, allowing AzerothCore's native **Group Loot**, **Need Before Greed**, **Master Loot**, and **2-hour BoP group trade window** to process scaled drops automatically (including with `mod-playerbots`).
 - **Hot-Reload & Full Reversibility:** Disabling the module or adjusting `mod_global_scaling_loot.conf` via `.reload config` takes effect cleanly without leaving any trace in your database.
 
 ---
@@ -44,11 +45,33 @@ At server startup (`OnStartup`), the module performs read-only queries against y
 - **Native Mob Protection (`MinLevelDelta`):** Prevents native high-level mobs (e.g., Lv 80 Northrend mobs) from receiving unintended double drops.
 - **Per-Difficulty Anti-Farm Controls:** Separate configuration blocks for **Overworld**, **Dungeon Normal**, **Dungeon Heroic**, **Raid Normal**, and **Raid Heroic** — each with its own `PoolMode`, `MinLevel`/`MaxLevel`, `MinIlvl`/`MaxIlvl`, `AllowEpic`, and per-rank drop chances.
 - **Custom Raid Progression (`Instance.MapOverrides`):** Define per-map `MinIlvl` / `MaxIlvl` tiers to build an authentic progression ladder across scaled Classic and TBC raids (e.g., MC iLvl 200–213 → BWL iLvl 213–226 → AQ40 iLvl 226–232).
+- **Optional Native Low-Level Equipment Removal:** Independently toggle `Overworld.RemoveNativeEquipment`, `Dungeon.RemoveNativeEquipment`, and `Raid.RemoveNativeEquipment` (plus `RemoveNativeEquipment.OnlyIfBonusDropped`) to strip outdated native weapons/armor from scaled corpses while always preserving quest items, legendaries, mounts, recipes, reagents, junk, emblems, and money.
 
 </details>
 
 <details>
-<summary><strong>3. Scaled Quest Equipment Rewards</strong></summary>
+<summary><strong>3. Boss Emblems & Badges per Instance / Raid (<code>BossEmblems.List</code>)</strong></summary>
+
+Award emblems or badges directly to every eligible group/raid member upon defeating a scaled boss (sent directly to the Currency tab, with automatic mail fallback if bags are full):
+- **Accepts Both Item IDs & Wowhead Currency IDs:**
+
+| Currency | Wowhead Currency ID | AzerothCore Item ID | Auto `MinBossLevel` |
+| :--- | :---: | :---: | :---: |
+| **Badge of Justice** (TBC) | `42` | `29434` | `72` |
+| **Emblem of Heroism** (WotLK) | `101` | `40752` | `82` |
+| **Emblem of Valor** (WotLK) | `102` | `40753` | `82` |
+| **Emblem of Conquest** (WotLK) | `221` | `45624` | `82` |
+| **Emblem of Triumph** (WotLK) | `301` | `47241` | `82` |
+| **Emblem of Frost** (WotLK) | `341` | `49426` | `82` |
+
+- **Level Safeguard (`MinBossLevel`):** Prevents emblems from dropping if the boss is scaled below the required threshold (automatically `72` for TBC Badges and `82` for WotLK Emblems unless manually overridden per rule).
+- **Anti-Duplicate Safeguard (`SkipIfAlreadyPresent = 1`):** Automatically skips granting bonus emblems on any boss that already dropped an emblem/badge natively or via `CreatureOverrides`.
+- **Format:** `"MapId EmblemOrCurrencyId Count [MinBossLevel] [Difficulty], ..."` (`MinBossLevel` and `Difficulty` are optional).
+
+</details>
+
+<details>
+<summary><strong>4. Scaled Quest Equipment Rewards</strong></summary>
 
 When turning in a lower-level quest that rewards equipment (chosen or fixed), the module grants a bonus world-drop item that **strictly matches**:
 - **Item Class & SubClass** (Cloth, Leather, Mail, Plate, exact Weapon type)
@@ -59,7 +82,7 @@ When turning in a lower-level quest that rewards equipment (chosen or fixed), th
 </details>
 
 <details>
-<summary><strong>4. Donor Creature & Chest Overrides (Bypass System)</strong></summary>
+<summary><strong>5. Donor Creature & Chest Overrides (Bypass System)</strong></summary>
 
 - **Creature-to-Creature Overrides (`CreatureOverrides.List`):** Let any specific scaled creature also roll loot from a higher-level donor creature (e.g., Durotar Mottled Boar rolling Borean Tundra Mammoth gear). **Bypasses** dynamic Overworld/Dungeon/Raid caps while keeping an optional `LiveLevel >= DonorMinLevel` safety check.
 - **Chest-to-Chest Overrides (`ChestOverrides.List`):** Supports multi-tier `MinLevel` rules on the same chest (automatically picking the highest tier satisfied by the opening player), protected by **4 anti-abuse safeguards**:
@@ -72,6 +95,19 @@ When turning in a lower-level quest that rewards equipment (chosen or fixed), th
 
 ---
 
+## ⚠️ Important Notes & Loot Behavior
+
+<details>
+<summary><strong>Click to view native loot behavior, group rolls & emblem notes</strong></summary>
+
+- **Additive by Default (Optional Cleanup):** By default (`RemoveNativeEquipment = 0`), scaled equipment drops, quest rewards, and donor overrides are **added alongside** each creature's original Blizzard loot table (so native low-level weapons/armor remain visible). Enable `GlobalScalingLoot.{Overworld|Dungeon|Raid}.RemoveNativeEquipment = 1` if you want outdated native gear stripped automatically on scaled creatures.
+- **Group & Raid Rolls:** Because creature loot is processed right after death (before the corpse is opened), bonus scaled items participate in AzerothCore's native **Group Loot / Need Before Greed / Master Loot** roll windows and 2-hour BoP group trading. For **Chests** with `groupLootRules`, donor items above the group threshold also trigger rolls when the native chest did not already start a roll.
+- **Boss Emblems Delivery:** Emblems configured in `BossEmblems.List` are awarded directly to every eligible group/raid member in range (mirroring WotLK's automatic currency looting) so they appear immediately in the Currency tab without cluttering group roll windows.
+
+</details>
+
+---
+
 ## 🛠️ In-Game Commands (`.gsloot`)
 
 <details>
@@ -79,8 +115,8 @@ When turning in a lower-level quest that rewards equipment (chosen or fixed), th
 
 | Command | Permission | Description |
 | :--- | :--- | :--- |
-| `.gsloot info` | Player | Displays module status, active sections, override counts, and RAM pool sizes by quality. |
-| `.gsloot status` | Player | Inspects the selected creature's native max level, live level, scaling delta, and configured donor overrides. |
+| `.gsloot info` | Player | Displays module status, active sections, `RemoveNativeEquipment` toggles, `BossEmblems` & override counts, and RAM pool sizes by quality. |
+| `.gsloot status` | Player | Inspects the selected creature's native max level, live level, scaling delta, configured donor overrides, and active `BossEmblems` rules on the current map. |
 | `.gsloot test <level> [pool] [quality]` | Admin | Simulates a dynamic equipment roll without killing a mob (e.g., `.gsloot test 40 overworld green`, `.gsloot test 80 raid epic`). |
 | `.gsloot rebuild` | Admin | Rebuilds the in-memory Overworld, Dungeon, and Raid equipment pools on the fly. |
 
@@ -91,7 +127,7 @@ When turning in a lower-level quest that rewards equipment (chosen or fixed), th
 ## ⚙️ Configuration Examples
 
 <details>
-<summary><strong>Click to view configuration examples (Anti-Farm, Raid Tiers, Donor Overrides)</strong></summary>
+<summary><strong>Click to view configuration examples (Anti-Farm, Raid Tiers, Boss Emblems, Native Cleanup & Overrides)</strong></summary>
 
 ### Prevent Lv 80 Farming in Normal Dungeons
 ```ini
@@ -100,10 +136,27 @@ GlobalScalingLoot.Dungeon.Normal.MaxIlvl   = 187
 GlobalScalingLoot.Dungeon.Normal.AllowEpic = 0
 ```
 
+### Strip Outdated Native Gear in Scaled Dungeons & Raids
+```ini
+GlobalScalingLoot.Overworld.RemoveNativeEquipment          = 0
+GlobalScalingLoot.Dungeon.RemoveNativeEquipment            = 1
+GlobalScalingLoot.Raid.RemoveNativeEquipment               = 1
+GlobalScalingLoot.RemoveNativeEquipment.OnlyIfBonusDropped = 0
+```
+
 ### Custom Raid Tier Progression (Classic Raids at Lv 80)
 ```ini
 # Format: "MapId Difficulty MinIlvl MaxIlvl BossPoolMode BossMaxItems"
 GlobalScalingLoot.Instance.MapOverrides = "409 -1 200 213 3 2, 469 -1 213 226 3 2, 531 -1 226 232 3 2"
+```
+
+### Boss Emblems & Badges per Instance / Raid
+```ini
+# Format: "MapId EmblemOrCurrencyId Count [MinBossLevel] [Difficulty]"
+# Deadmines (36) -> 1x Emblem of Triumph (47241 or 301) if boss >= Lv 82
+# Molten Core (409) -> 2x Emblem of Conquest (45624 or 221) if boss >= Lv 82
+# Karazhan (532) -> 2x Badge of Justice (29434 or 42) if boss >= Lv 72
+GlobalScalingLoot.BossEmblems.List = "36 47241 1, 409 45624 2, 532 29434 2"
 ```
 
 ### Creature & Multi-Tier Chest Donor Overrides
@@ -142,5 +195,5 @@ GlobalScalingLoot.ChestOverrides.List = "2843 2850 40 100.0, 2843 190172 75 100.
 
 - **Core:** AzerothCore WotLK 3.3.5a (modern `creature.id` DB schema)
 - **Companion:** [`mod-global-scaling`](https://github.com/mama128/mod-global-scaling) (optional but recommended)
-- **Compatible with:** `mod-playerbots` and standard group/solo loot systems
+- **Compatible with:** `mod-playerbots`, solo play, and native Group / Need Before Greed / Master Loot systems
 - **License:** GNU AGPL v3
