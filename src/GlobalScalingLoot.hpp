@@ -50,6 +50,7 @@ public:
     GlobalScalingLoot_PlayerScript();
 
     void OnPlayerCreatureKillCredit(Player* player, Creature* killed) override;
+    void OnPlayerBeforeFillQuestLootItem(Player* player, LootItem& item) override;
     void OnPlayerBeforeSendLoot(Player* player, ObjectGuid lootGuid, Loot* loot) override;
     void OnPlayerQuestRewardItem(Player* player, Item* item, uint32 count) override;
     void OnPlayerCompleteQuest(Player* player, Quest const* quest) override;
@@ -65,6 +66,7 @@ public:
 
     static bool HandleInfoCommand(ChatHandler* handler);
     static bool HandleStatusCommand(ChatHandler* handler);
+    static bool HandleLootSpecCommand(ChatHandler* handler, Optional<std::string> specArg);
     static bool HandleTestCommand(ChatHandler* handler, uint32 level, Optional<std::string> poolArg, Optional<std::string> qualityArg);
     static bool HandleRebuildCommand(ChatHandler* handler);
 };
