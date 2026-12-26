@@ -4,8 +4,9 @@
 # MOD GLOBAL SCALING LOOT (IN-MEMORY, ZERO SQL / CLIENT MODIFICATION)
 #
 # Standalone companion module for mod-global-scaling.
-# Detects scaled creatures automatically (LiveLevel > NativeMaxLevel), scales quest equipment
-# rewards by matching exact slot/type/quality, and supports donor mob/chest loot overrides.
+# Detects scaled creatures automatically (LiveLevel > NativeMaxLevel), integrates with native
+# Group/Raid Need/Greed/MasterLoot roll windows, scales quest equipment rewards, awards optional
+# boss emblems/badges, and supports donor mob/chest loot overrides.
 #
 # PoolMode values used across sections:
 #   0 = Disabled
@@ -24,11 +25,23 @@ GlobalScalingLoot.Enable = 1
 # Default: 0
 GlobalScalingLoot.DebugLog = 0
 
-# Global pool filtering (applied once at startup when building in-memory pools)
+# Global pool filtering (applied once at startup when building in-memory pools; use .gsloot rebuild)
 GlobalScalingLoot.Filter.AllowLegendaries     = 0
 GlobalScalingLoot.Filter.AllowPvPItems        = 0
 GlobalScalingLoot.Filter.AllowReputationItems = 0
 GlobalScalingLoot.Filter.AllowProfessionItems = 0
+
+# Optional: Remove native low-level Weapons & Armor from scaled creatures (Delta >= MinLevelDelta).
+# Always preserves quest items, legendaries, mounts, recipes, crafting reagents, junk, emblems & gold.
+# Default: 0 (Additive mode: keep native equipment alongside scaled drops)
+GlobalScalingLoot.Overworld.RemoveNativeEquipment = 0
+GlobalScalingLoot.Dungeon.RemoveNativeEquipment   = 0
+GlobalScalingLoot.Raid.RemoveNativeEquipment      = 0
+
+# When RemoveNativeEquipment is enabled:
+#   0 = Always remove native low-level equipment on eligible scaled creatures
+#   1 = Only remove native equipment if at least one scaled bonus or donor item dropped
+GlobalScalingLoot.RemoveNativeEquipment.OnlyIfBonusDropped = 0
 
 # Comma-separated exclusion lists
 # Example: "571, 631"
@@ -177,6 +190,36 @@ GlobalScalingLoot.Raid.Heroic.Boss.MaxItems         = 2
 GlobalScalingLoot.Instance.MapOverrides = ""
 
 #==================================================================================================
+# 2b. BOSS EMBLEMS & BADGES PER INSTANCE / RAID
+#
+# Grants emblems/badges directly to every eligible group/raid member upon killing a scaled boss.
+# Accepts BOTH AzerothCore Item IDs and Wowhead Currency IDs:
+#   Badge of Justice (TBC)    : Item 29434  or Currency 42   (Auto MinBossLevel = 72)
+#   Emblem of Heroism (WotLK) : Item 40752  or Currency 101  (Auto MinBossLevel = 82)
+#   Emblem of Valor (WotLK)   : Item 40753  or Currency 102  (Auto MinBossLevel = 82)
+#   Emblem of Conquest (WotLK): Item 45624  or Currency 221  (Auto MinBossLevel = 82)
+#   Emblem of Triumph (WotLK) : Item 47241  or Currency 301  (Auto MinBossLevel = 82)
+#   Emblem of Frost (WotLK)   : Item 49426  or Currency 341  (Auto MinBossLevel = 82)
+#==================================================================================================
+
+GlobalScalingLoot.BossEmblems.Enable = 1
+
+# Anti-duplicate safeguard: If 1, automatically skips BossEmblems on any boss that already dropped
+# an emblem/badge natively OR via CreatureOverrides (prevents double emblem drops).
+GlobalScalingLoot.BossEmblems.SkipIfAlreadyPresent = 1
+
+# Format: "MapId EmblemOrCurrencyId Count [MinBossLevel] [Difficulty], ..."
+#   - MinBossLevel is optional (0 or omitted = automatic: 72 for TBC Badge, 82 for WotLK Emblems)
+#   - Difficulty is optional (-1 or omitted = any, 0 = Normal/10N, 1 = Heroic/25N, 2 = 10H, 3 = 25H)
+#
+# Examples:
+#   Deadmines (36) -> 1 Emblem of Triumph (47241 or 301) if boss >= Lv 82
+#   Molten Core (409) -> 2 Emblems of Conquest (45624 or 221) if boss >= Lv 82
+#   Karazhan (532) -> 2 Badges of Justice (29434 or 42) if boss >= Lv 72
+# GlobalScalingLoot.BossEmblems.List = "36 47241 1, 409 45624 2, 532 29434 2"
+GlobalScalingLoot.BossEmblems.List = ""
+
+#==================================================================================================
 # 3. SCALED QUEST EQUIPMENT REWARDS
 #
 # When completing a lower-level quest that rewards equipment, grants an additional world-drop
@@ -216,7 +259,7 @@ GlobalScalingLoot.Quest.MaxIlvl = 200
 
 # If no item of the exact same quality exists at or below target level (e.g. high-level Grey gear),
 # 0 = pick the highest available lower-level item of the SAME quality (strictly preserves quality)
-# 1 = allow stepping up/down by 1 quality tier if nothing exists within 15 levels
+# 1 = allow stepping up/down by 1 quality tier if nothing exists
 GlobalScalingLoot.Quest.AllowQualityFallback = 0
 
 # Filter out items unusable by the player's faction or class (HORDE_ONLY/ALLIANCE_ONLY/AllowableClass)
