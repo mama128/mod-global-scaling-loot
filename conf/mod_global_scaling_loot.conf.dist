@@ -1,0 +1,280 @@
+[worldserver]
+
+###################################################################################################
+# MOD GLOBAL SCALING LOOT (IN-MEMORY, ZERO SQL / CLIENT MODIFICATION)
+#
+# Standalone companion module for mod-global-scaling.
+# Detects scaled creatures automatically (LiveLevel > NativeMaxLevel), scales quest equipment
+# rewards by matching exact slot/type/quality, and supports donor mob/chest loot overrides.
+#
+# PoolMode values used across sections:
+#   0 = Disabled
+#   1 = Overworld BoE Pool (Maps 0, 1, 530, 571; strictly excludes World Bosses, Dungeons & Raids)
+#   2 = Dungeon Pool (BoP + BoE equipment from real Dungeon loot tables)
+#   3 = Raid Pool (BoP + BoE equipment from real Raid loot tables)
+#   4 = Dungeon + Raid Combined
+#   5 = All Pools Combined (Overworld BoE + Dungeon + Raid)
+###################################################################################################
+
+# Master switch (supports live .reload config)
+# Default: 1 (Enabled)
+GlobalScalingLoot.Enable = 1
+
+# Print detailed pool statistics and debug traces in worldserver log
+# Default: 0
+GlobalScalingLoot.DebugLog = 0
+
+# Global pool filtering (applied once at startup when building in-memory pools)
+GlobalScalingLoot.Filter.AllowLegendaries     = 0
+GlobalScalingLoot.Filter.AllowPvPItems        = 0
+GlobalScalingLoot.Filter.AllowReputationItems = 0
+GlobalScalingLoot.Filter.AllowProfessionItems = 0
+
+# Comma-separated exclusion lists
+# Example: "571, 631"
+GlobalScalingLoot.ExcludedMaps      = ""
+GlobalScalingLoot.ExcludedCreatures = ""
+GlobalScalingLoot.ExcludedItems     = ""
+
+#==================================================================================================
+# 1. DYNAMIC OVERWORLD LOOT (Scaled Overworld Creatures)
+#==================================================================================================
+
+GlobalScalingLoot.Overworld.Enable = 1
+
+# Pool source (recommended: 1 = Overworld BoE only)
+GlobalScalingLoot.Overworld.PoolMode = 1
+
+# Active scaled-level bounds (creatures outside [MinLevel..MaxLevel] get no dynamic drop)
+GlobalScalingLoot.Overworld.MinLevel = 1
+GlobalScalingLoot.Overworld.MaxLevel = 80
+
+# Minimum increase above native creature maxlevel (LiveLevel - NativeMaxLevel >= MinLevelDelta)
+# Prevents native Lv 80 Northrend mobs from receiving bonus scaled gear.
+GlobalScalingLoot.Overworld.MinLevelDelta = 5
+
+# Level bracket below ScaledLevel: [ScaledLevel - LevelRange, ScaledLevel]
+# Example: Boar scaled to Lv 40 with LevelRange = 4 rolls gear requiring Lv 36..40.
+GlobalScalingLoot.Overworld.LevelRange = 4
+
+# Optional hard ItemLevel bounds (0 = automatic Vanilla/TBC/WotLK world-drop curve)
+# Default MaxIlvl = 200 blocks Ulduar (226+), ToC (245) and ICC (264) BoEs at Lv 80.
+GlobalScalingLoot.Overworld.MinIlvl = 0
+GlobalScalingLoot.Overworld.MaxIlvl = 200
+
+# If 1, Uncommon (Green) overworld pool only keeps random-enchant drops ("of the Bear", etc.)
+GlobalScalingLoot.Overworld.OnlyRandomEnchantGreens = 0
+
+# Maximum dynamic bonus equipment items added per corpse
+GlobalScalingLoot.Overworld.MaxItemsPerCorpse = 1
+
+# Drop chances (%) per creature rank and item quality (0.0 = disabled for this rank/quality)
+GlobalScalingLoot.Overworld.Chance.Normal.Uncommon    = 6.0
+GlobalScalingLoot.Overworld.Chance.Normal.Rare        = 0.5
+GlobalScalingLoot.Overworld.Chance.Normal.Epic        = 0.0
+
+GlobalScalingLoot.Overworld.Chance.Elite.Uncommon     = 15.0
+GlobalScalingLoot.Overworld.Chance.Elite.Rare         = 3.0
+GlobalScalingLoot.Overworld.Chance.Elite.Epic         = 0.1
+
+GlobalScalingLoot.Overworld.Chance.Rare.Uncommon      = 35.0
+GlobalScalingLoot.Overworld.Chance.Rare.Rare          = 15.0
+GlobalScalingLoot.Overworld.Chance.Rare.Epic          = 0.5
+
+GlobalScalingLoot.Overworld.Chance.RareElite.Uncommon = 40.0
+GlobalScalingLoot.Overworld.Chance.RareElite.Rare     = 25.0
+GlobalScalingLoot.Overworld.Chance.RareElite.Epic     = 1.5
+
+GlobalScalingLoot.Overworld.Chance.Boss.Uncommon      = 0.0
+GlobalScalingLoot.Overworld.Chance.Boss.Rare          = 50.0
+GlobalScalingLoot.Overworld.Chance.Boss.Epic          = 5.0
+
+#==================================================================================================
+# 2. DYNAMIC DUNGEON & RAID LOOT (Scaled Instances with Anti-Farm Controls)
+#
+# Each difficulty has its own PoolMode, Level range, ItemLevel cap, and Epic toggle.
+# Example anti-farm setup: set Dungeon.Normal.MaxLevel = 79 (or MaxIlvl = 187, AllowEpic = 0)
+# so Lv 80 players cannot farm high-ilvl Epics from easy Normal dungeons.
+#==================================================================================================
+
+# --- DUNGEON NORMAL ---
+GlobalScalingLoot.Dungeon.Normal.Enable             = 1
+GlobalScalingLoot.Dungeon.Normal.Trash.PoolMode     = 1
+GlobalScalingLoot.Dungeon.Normal.Boss.PoolMode      = 2
+GlobalScalingLoot.Dungeon.Normal.MinLevel           = 1
+GlobalScalingLoot.Dungeon.Normal.MaxLevel           = 80
+GlobalScalingLoot.Dungeon.Normal.MinLevelDelta      = 5
+GlobalScalingLoot.Dungeon.Normal.LevelRange         = 4
+GlobalScalingLoot.Dungeon.Normal.MinIlvl            = 0
+GlobalScalingLoot.Dungeon.Normal.MaxIlvl            = 187
+GlobalScalingLoot.Dungeon.Normal.AllowEpic          = 0
+GlobalScalingLoot.Dungeon.Normal.Trash.Chance.Uncommon = 8.0
+GlobalScalingLoot.Dungeon.Normal.Trash.Chance.Rare     = 1.0
+GlobalScalingLoot.Dungeon.Normal.Trash.Chance.Epic     = 0.0
+GlobalScalingLoot.Dungeon.Normal.Boss.Chance.Rare      = 85.0
+GlobalScalingLoot.Dungeon.Normal.Boss.Chance.Epic      = 0.0
+GlobalScalingLoot.Dungeon.Normal.Boss.MaxItems         = 1
+
+# --- DUNGEON HEROIC ---
+GlobalScalingLoot.Dungeon.Heroic.Enable             = 1
+GlobalScalingLoot.Dungeon.Heroic.Trash.PoolMode     = 1
+GlobalScalingLoot.Dungeon.Heroic.Boss.PoolMode      = 2
+GlobalScalingLoot.Dungeon.Heroic.MinLevel           = 70
+GlobalScalingLoot.Dungeon.Heroic.MaxLevel           = 80
+GlobalScalingLoot.Dungeon.Heroic.MinLevelDelta      = 5
+GlobalScalingLoot.Dungeon.Heroic.LevelRange         = 4
+GlobalScalingLoot.Dungeon.Heroic.MinIlvl            = 187
+GlobalScalingLoot.Dungeon.Heroic.MaxIlvl            = 200
+GlobalScalingLoot.Dungeon.Heroic.AllowEpic          = 1
+GlobalScalingLoot.Dungeon.Heroic.Trash.Chance.Uncommon = 10.0
+GlobalScalingLoot.Dungeon.Heroic.Trash.Chance.Rare     = 2.0
+GlobalScalingLoot.Dungeon.Heroic.Trash.Chance.Epic     = 0.1
+GlobalScalingLoot.Dungeon.Heroic.Boss.Chance.Rare      = 75.0
+GlobalScalingLoot.Dungeon.Heroic.Boss.Chance.Epic      = 25.0
+GlobalScalingLoot.Dungeon.Heroic.Boss.MaxItems         = 1
+
+# --- RAID NORMAL (10-man / Classic / TBC Raids) ---
+GlobalScalingLoot.Raid.Normal.Enable                = 1
+GlobalScalingLoot.Raid.Normal.Trash.PoolMode        = 3
+GlobalScalingLoot.Raid.Normal.Boss.PoolMode         = 3
+GlobalScalingLoot.Raid.Normal.MinLevel              = 60
+GlobalScalingLoot.Raid.Normal.MaxLevel              = 80
+GlobalScalingLoot.Raid.Normal.MinLevelDelta         = 5
+GlobalScalingLoot.Raid.Normal.LevelRange            = 4
+GlobalScalingLoot.Raid.Normal.MinIlvl               = 200
+GlobalScalingLoot.Raid.Normal.MaxIlvl               = 226
+GlobalScalingLoot.Raid.Normal.AllowEpic             = 1
+GlobalScalingLoot.Raid.Normal.Trash.Chance.Uncommon = 5.0
+GlobalScalingLoot.Raid.Normal.Trash.Chance.Rare     = 2.0
+GlobalScalingLoot.Raid.Normal.Trash.Chance.Epic     = 0.5
+GlobalScalingLoot.Raid.Normal.Boss.Chance.Rare      = 0.0
+GlobalScalingLoot.Raid.Normal.Boss.Chance.Epic      = 100.0
+GlobalScalingLoot.Raid.Normal.Boss.MaxItems         = 2
+
+# --- RAID HEROIC (25-man / Heroic Raids) ---
+GlobalScalingLoot.Raid.Heroic.Enable                = 1
+GlobalScalingLoot.Raid.Heroic.Trash.PoolMode        = 3
+GlobalScalingLoot.Raid.Heroic.Boss.PoolMode         = 3
+GlobalScalingLoot.Raid.Heroic.MinLevel              = 70
+GlobalScalingLoot.Raid.Heroic.MaxLevel              = 80
+GlobalScalingLoot.Raid.Heroic.MinLevelDelta         = 5
+GlobalScalingLoot.Raid.Heroic.LevelRange            = 4
+GlobalScalingLoot.Raid.Heroic.MinIlvl               = 213
+GlobalScalingLoot.Raid.Heroic.MaxIlvl               = 245
+GlobalScalingLoot.Raid.Heroic.AllowEpic             = 1
+GlobalScalingLoot.Raid.Heroic.Trash.Chance.Uncommon = 5.0
+GlobalScalingLoot.Raid.Heroic.Trash.Chance.Rare     = 2.0
+GlobalScalingLoot.Raid.Heroic.Trash.Chance.Epic     = 1.0
+GlobalScalingLoot.Raid.Heroic.Boss.Chance.Rare      = 0.0
+GlobalScalingLoot.Raid.Heroic.Boss.Chance.Epic      = 100.0
+GlobalScalingLoot.Raid.Heroic.Boss.MaxItems         = 2
+
+# Per-Map Instance Boss Overrides (create custom tier progression across Vanilla/TBC raids!)
+# Format: "MapId Difficulty MinIlvl MaxIlvl BossPoolMode BossMaxItems, ..."
+# Difficulty: -1 = any difficulty, 0 = Normal/10N, 1 = Heroic/25N, 2 = 10H, 3 = 25H
+# Example: Molten Core (409) ilvl 200-213, BWL (469) ilvl 213-226, AQ40 (531) ilvl 226-232
+# GlobalScalingLoot.Instance.MapOverrides = "409 -1 200 213 3 2, 469 -1 213 226 3 2, 531 -1 226 232 3 2"
+GlobalScalingLoot.Instance.MapOverrides = ""
+
+#==================================================================================================
+# 3. SCALED QUEST EQUIPMENT REWARDS
+#
+# When completing a lower-level quest that rewards equipment, grants an additional world-drop
+# item matching the exact Class, SubClass (Cloth/Leather/Mail/Plate/Weapon type), Slot, and
+# Quality of the chosen/fixed reward, scaled to the player's current level (or closest below).
+#==================================================================================================
+
+GlobalScalingLoot.Quest.Enable = 1
+
+# Pool source for scaled quest rewards (recommended: 1 = Overworld BoE)
+GlobalScalingLoot.Quest.PoolMode = 1
+
+# Player level window where scaled quest rewards are active.
+# Set MaxPlayerLevel = 79 to disable bonus quest gear completely once at Lv 80.
+GlobalScalingLoot.Quest.MinPlayerLevel = 1
+GlobalScalingLoot.Quest.MaxPlayerLevel = 79
+
+# Minimum delta (PlayerLevel - QuestNativeLevel >= MinLevelDelta) required to trigger.
+# Prevents native same-level quests (e.g. Lv 80 quest at Lv 80) from doubling rewards.
+GlobalScalingLoot.Quest.MinLevelDelta = 3
+
+# Match the item picked from quest choices (RewardChoiceItemId)
+GlobalScalingLoot.Quest.MatchChoiceReward = 1
+
+# Match non-choice fixed equipment rewards (RewardItemId)
+GlobalScalingLoot.Quest.MatchFixedRewards = 1
+
+# Qualities eligible for scaled quest matching (0=Poor/Grey, 1=Common/White, 2=Uncommon, 3=Rare, 4=Epic)
+GlobalScalingLoot.Quest.AllowPoor     = 1
+GlobalScalingLoot.Quest.AllowCommon   = 1
+GlobalScalingLoot.Quest.AllowUncommon = 1
+GlobalScalingLoot.Quest.AllowRare     = 1
+GlobalScalingLoot.Quest.AllowEpic     = 0
+
+# Hard ItemLevel cap on scaled quest rewards (0 = automatic world-drop curve for player level)
+GlobalScalingLoot.Quest.MaxIlvl = 200
+
+# If no item of the exact same quality exists at or below target level (e.g. high-level Grey gear),
+# 0 = pick the highest available lower-level item of the SAME quality (strictly preserves quality)
+# 1 = allow stepping up/down by 1 quality tier if nothing exists within 15 levels
+GlobalScalingLoot.Quest.AllowQualityFallback = 0
+
+# Filter out items unusable by the player's faction or class (HORDE_ONLY/ALLIANCE_ONLY/AllowableClass)
+GlobalScalingLoot.Quest.RespectFactionAndClass = 1
+
+# Send the scaled reward via in-game mail if the player's bags are full
+GlobalScalingLoot.Quest.SendMailIfBagFull = 1
+
+# Exclude repeatable turn-ins (1 = exclude non-daily repeatables, 2 = exclude all repeatables incl. dailies)
+GlobalScalingLoot.Quest.ExcludeRepeatable = 1
+
+# Comma-separated list of Quest IDs to exclude
+GlobalScalingLoot.Quest.ExcludedQuests = ""
+
+#==================================================================================================
+# 4. CREATURE-TO-CREATURE DONOR LOOT OVERRIDES (BYPASSES DYNAMIC LIMITS)
+#
+# Copies rolled loot from a higher-level donor creature into a specific scaled creature.
+# Bypasses Overworld/Dungeon/Raid Enable, MaxLevel, MaxIlvl, and AllowEpic restrictions.
+#==================================================================================================
+
+GlobalScalingLoot.CreatureOverrides.Enable = 1
+
+# Security: Only trigger if TargetCreature's live level >= DonorCreature's native minlevel
+GlobalScalingLoot.CreatureOverrides.RequireDonorLevel = 1
+
+# If 1, only copy Weapons and Armor from the donor's rolled loot (skips meat/quest/junk)
+GlobalScalingLoot.CreatureOverrides.EquipmentOnly = 1
+
+# Format: "TargetEntry DonorEntry ChancePct, TargetEntry2 DonorEntry2 ChancePct"
+# Example: Durotar Mottled Boar (3098) rolls Borean Tundra Mammoth (25743) gear at 25% chance
+# GlobalScalingLoot.CreatureOverrides.List = "3098 25743 25.0"
+GlobalScalingLoot.CreatureOverrides.List = ""
+
+#==================================================================================================
+# 5. CHEST / GAMEOBJECT DONOR LOOT OVERRIDES (WITH 4 ANTI-ABUSE SAFEGUARDS)
+#
+# Multiple rules can target the same ChestEntry with different MinLevels; the module automatically
+# selects the highest MinLevel rule satisfied by the opening player.
+#==================================================================================================
+
+GlobalScalingLoot.ChestOverrides.Enable = 1
+
+# Safeguard 1: Check mod-global-scaling's live config via sConfigMgr (no C++ dependency)
+# Requires GlobalScaling.Enable = 1 and active BaseLevel >= Rule MinLevel (when FollowPlayer is off)
+GlobalScalingLoot.ChestOverrides.CheckGlobalScalingConfig = 1
+
+# Safeguard 2: Require zero living hostile creatures within HostileCheckRadius of the chest
+GlobalScalingLoot.ChestOverrides.RequireNoHostiles  = 1
+GlobalScalingLoot.ChestOverrides.HostileCheckRadius = 25.0
+
+# Safeguard 3: Require the opening player to be out of combat
+GlobalScalingLoot.ChestOverrides.RequireOutOfCombat = 1
+
+# If 1, only Weapons and Armor are copied from the donor chest; 0 = full donor chest loot
+GlobalScalingLoot.ChestOverrides.EquipmentOnly = 0
+
+# Format: "TargetChestEntry DonorChestEntry MinLevel ChancePct, ..."
+# Example: Battered Chest (2843) scales to Lv 40 chest at 40+, and Lv 75 chest at 75+
+# GlobalScalingLoot.ChestOverrides.List = "2843 2850 40 100.0, 2843 190172 75 100.0"
+GlobalScalingLoot.ChestOverrides.List = ""
