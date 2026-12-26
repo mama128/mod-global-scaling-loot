@@ -2,6 +2,28 @@
 
 All notable changes to `mod-global-scaling-loot` are documented in this file.
 
+## [v1.1.0] - 2026-12-26
+
+### Added
+- **Optional Personal Loot System (`GlobalScalingLoot.PersonalLoot.*`, Disabled by Default):**
+  - Added 3 configurable modes via `PersonalLoot.Mode`: `0` = Disabled (classic shared corpse loot with Group/Raid rolls), `1` = Instant on Kill (bags/mail delivery), and `2` = On Corpse Click (triggers once per eligible player when opening the corpse, keeping the corpse lootable via a temporary `unlootedCount` hold until all eligible members claim or a 120s safety timeout expires so AFK players never block skinning, while preventing non-participants or re-clicks from rolling).
+  - Independent environment toggles (`AffectOverworld`, `AffectDungeons`, `AffectRaids`), `BossOnly` (default `1`), `AllowSolo` (default `0`), `ChanceMultiplier`, `MaxItemsPerPlayer`, and `SendMailIfBagFull`.
+  - Added WotLK-friendly class/gear filters: `ArmorFilterMode` (`0` = none, `1` = all armor types wearable by the player's class to preserve cross-armor BiS, `2` = primary armor type only), `MatchClassWeapons` (class weapons, shields, caster off-hands, and relics), `PreferSpecStats` (fixed stats, On-Equip/On-Use spells, and spec-matched random enchants), and automatic Unique item (`MaxCount`) protection.
+  - Leaves all native Blizzard drops (gold, quest items, mounts, recipes, crafting reagents) and `CreatureOverrides` completely untouched.
+- **In-Game Loot Specialization Selector (`.gsloot lootspec`):**
+  - Players can view or override their target loot archetype anytime in-game (`auto`, `any`, `melee_str`, `tank_str`, `melee_agi`, `tank_agi`, `ranged`, `caster`, `healer`), seamlessly supporting off-spec farming and hybrid builds across both **Personal Loot** and **Scaled Quest Rewards**.
+- **Optional Shared Group Quest Drops (`GlobalScalingLoot.GroupQuestDrops.*`, Disabled by Default):**
+  - Uses `OnPlayerBeforeFillQuestLootItem` to make legacy non-personal collection quest drops (`needs_quest` items without `ITEM_FLAG_MULTI_DROP`) lootable by every eligible group member with the quest.
+  - Configurable per environment (`AffectOverworld`, `AffectDungeons`, `AffectRaids = 0` by default) and per-item exclusion list (`GroupQuestDrops.ExcludedItems`).
+  - Strict safeguards automatically skip solo players, `follow_loot_rules` drops, quest-starter drops (`StartQuest > 0`, e.g., Boss Heads), Legendaries, Battlegrounds/Arenas, and `ExcludedMaps`.
+- **Native Equipment Cleanup Protection (`RemoveNativeEquipment`):**
+  - Added `GlobalScalingLoot.RemoveNativeEquipment.ProtectedItems` whitelist so specific native Item IDs (e.g., fun white/grey weapons, hats, or cosmetic/transmog items) are never removed when native equipment cleanup is enabled.
+  - Added `GlobalScalingLoot.RemoveNativeEquipment.MinQuality` threshold (`0`–`4`) to optionally preserve low-quality white/grey items while stripping outdated Green/Blue/Epic gear.
+
+### Changed
+- **Enhanced `.gsloot info`:** Now displays active `PersonalLoot` settings, `GroupQuestDrops` status, `RemoveNativeEquipment` `MinQuality` & protected item count, and the player's current `LootSpec` override alongside their auto-detected spec.
+- **Improved Spec Scoring:** Added slot-specific role filtering for Shields (avoided on melee/ranged DPS specs) and caster Holdables (avoided on physical specs), and wired `.gsloot lootspec` into `FindMatchingQuestItem` and `RollSpecMatchedRandomProperty`.
+
 ## [v1.0.0] - 2026-12-26
 
 ### Added
