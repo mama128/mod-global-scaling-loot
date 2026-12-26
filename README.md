@@ -4,7 +4,7 @@
 
 **Standalone companion module for [`mod-global-scaling`](https://github.com/mama128/mod-global-scaling) (AzerothCore 3.3.5a).**
 
-`mod-global-scaling-loot` dynamically enriches scaled PvE content with level-appropriate equipment drops, native Group/Raid loot roll support, optional boss emblems/badges, matching quest rewards, optional native low-level gear cleanup, and customizable donor loot overrides — **100% in server RAM, with zero SQL modifications and zero client patches**.
+`mod-global-scaling-loot` dynamically enriches scaled PvE content with level-appropriate equipment drops, native Group/Raid loot roll support, optional boss emblems/badges, spec-aware quest equipment rewards, optional native low-level gear cleanup, and customizable donor loot overrides — **100% in server RAM, with zero SQL modifications and zero client patches**.
 
 > **Zero Hard Dependency:** While designed specifically as the loot companion to `mod-global-scaling`, this module compiles and runs completely independently. It automatically detects scaled creatures by comparing their live level against their native `creature_template` max level, and optionally reads `mod-global-scaling`'s live settings (`GlobalScaling.Enable`, `BaseLevel`, `ExcludedMaps`, `ForceBossCreatures`) via `sConfigMgr`.
 
@@ -71,12 +71,13 @@ Award emblems or badges directly to every eligible group/raid member upon defeat
 </details>
 
 <details>
-<summary><strong>4. Scaled Quest Equipment Rewards</strong></summary>
+<summary><strong>4. Spec-Aware Scaled Quest Equipment Rewards</strong></summary>
 
 When turning in a lower-level quest that rewards equipment (chosen or fixed), the module grants a bonus world-drop item that **strictly matches**:
 - **Item Class & SubClass** (Cloth, Leather, Mail, Plate, exact Weapon type)
 - **Equipment Slot** (normalizes `INVTYPE_ROBE` with `INVTYPE_CHEST`)
 - **Item Quality** (Poor/Grey, Common/White, Uncommon/Green, Rare/Blue, Epic/Purple — individually toggleable)
+- **Active Class & Talent Spec Filtering (`Quest.PreferSpecStats = 1`):** Automatically detects the player's active role (**Tank Str/Agi**, **Healer**, **Melee Str/Agi**, **Ranged Agi**, or **Caster DPS**) from their active talent tree (including Dual Spec), DK Frost Presence / Defense gear, or Druid Bear Form. Prioritizes items with compatible fixed stats or On-Equip/On-Use effects (e.g., rings, necks, trinkets), and re-rolls `RandomProperty` / `RandomSuffix` enchantments up to 40 times so random green gear lands on a spec-appropriate suffix.
 - **Closest Level At or Below Player Level:** Respects `MinPlayerLevel` / `MaxPlayerLevel` (default `1–79`) and `MinLevelDelta` (default `3`) to avoid cluttering native same-level or Lv 80 quests, checks faction/class usability flags, and automatically mails the reward via in-game mail (`MailDraft`) if bags are full.
 
 </details>
@@ -115,7 +116,7 @@ When turning in a lower-level quest that rewards equipment (chosen or fixed), th
 
 | Command | Permission | Description |
 | :--- | :--- | :--- |
-| `.gsloot info` | Player | Displays module status, active sections, `RemoveNativeEquipment` toggles, `BossEmblems` & override counts, and RAM pool sizes by quality. |
+| `.gsloot info` | Player | Displays module status, active sections, your detected Quest Spec archetype, `RemoveNativeEquipment` toggles, `BossEmblems` & override counts, and RAM pool sizes by quality. |
 | `.gsloot status` | Player | Inspects the selected creature's native max level, live level, scaling delta, configured donor overrides, and active `BossEmblems` rules on the current map. |
 | `.gsloot test <level> [pool] [quality]` | Admin | Simulates a dynamic equipment roll without killing a mob (e.g., `.gsloot test 40 overworld green`, `.gsloot test 80 raid epic`). |
 | `.gsloot rebuild` | Admin | Rebuilds the in-memory Overworld, Dungeon, and Raid equipment pools on the fly. |
