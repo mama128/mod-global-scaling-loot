@@ -53,8 +53,8 @@ When turning in a lower-level quest that rewards equipment (chosen or fixed), th
 
 1. Clone this repository into your AzerothCore `modules/` directory:
    ```bash
-   cd azerothcore-wotlk/modules
-   git clone [https://github.com/mama128/mod-global-scaling-loot.git](https://github.com/mama128/mod-global-scaling-loot.git) mod-global-scaling-loot
+   cd /path/to/azerothcore-wotlk/modules
+   git clone https://github.com/mama128/mod-global-scaling-loot.git mod-global-scaling-loot
    ```
 2. Re-run **CMake** (Configure & Generate) — AzerothCore auto-discovers `src/` and `conf/` automatically without requiring a local `CMakeLists.txt`.
 3. Compile `worldserver`.
