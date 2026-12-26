@@ -5,8 +5,9 @@
 #
 # Standalone companion module for mod-global-scaling.
 # Detects scaled creatures automatically (LiveLevel > NativeMaxLevel), integrates with native
-# Group/Raid Need/Greed/MasterLoot roll windows, scales quest equipment rewards, awards optional
-# boss emblems/badges, and supports donor mob/chest loot overrides.
+# Group/Raid Need/Greed/MasterLoot roll windows, offers optional Personal Loot (On Kill or On
+# Corpse Click), shared group quest drops, spec-aware scaled quest equipment rewards, optional
+# boss emblems/badges, and donor mob/chest loot overrides.
 #
 # PoolMode values used across sections:
 #   0 = Disabled
@@ -42,6 +43,14 @@ GlobalScalingLoot.Raid.RemoveNativeEquipment      = 0
 #   0 = Always remove native low-level equipment on eligible scaled creatures
 #   1 = Only remove native equipment if at least one scaled bonus or donor item dropped
 GlobalScalingLoot.RemoveNativeEquipment.OnlyIfBonusDropped = 0
+
+# Minimum item quality to remove when RemoveNativeEquipment is active:
+#   0 = Poor/Grey+, 1 = Common/White+, 2 = Uncommon/Green+ (keeps fun grey/white items!), 3 = Rare+, 4 = Epic
+GlobalScalingLoot.RemoveNativeEquipment.MinQuality = 0
+
+# Comma-separated Item IDs that RemoveNativeEquipment will NEVER delete from native mob loot
+# (e.g., fun white/grey weapons, hats, or iconic cosmetic/transmog items)
+GlobalScalingLoot.RemoveNativeEquipment.ProtectedItems = ""
 
 # Comma-separated exclusion lists
 # Example: "571, 631"
@@ -111,16 +120,16 @@ GlobalScalingLoot.Overworld.Chance.Boss.Epic          = 5.0
 #==================================================================================================
 
 # --- DUNGEON NORMAL ---
-GlobalScalingLoot.Dungeon.Normal.Enable             = 1
-GlobalScalingLoot.Dungeon.Normal.Trash.PoolMode     = 1
-GlobalScalingLoot.Dungeon.Normal.Boss.PoolMode      = 2
-GlobalScalingLoot.Dungeon.Normal.MinLevel           = 1
-GlobalScalingLoot.Dungeon.Normal.MaxLevel           = 80
-GlobalScalingLoot.Dungeon.Normal.MinLevelDelta      = 5
-GlobalScalingLoot.Dungeon.Normal.LevelRange         = 4
-GlobalScalingLoot.Dungeon.Normal.MinIlvl            = 0
-GlobalScalingLoot.Dungeon.Normal.MaxIlvl            = 187
-GlobalScalingLoot.Dungeon.Normal.AllowEpic          = 0
+GlobalScalingLoot.Dungeon.Normal.Enable              = 1
+GlobalScalingLoot.Dungeon.Normal.Trash.PoolMode      = 1
+GlobalScalingLoot.Dungeon.Normal.Boss.PoolMode       = 2
+GlobalScalingLoot.Dungeon.Normal.MinLevel            = 1
+GlobalScalingLoot.Dungeon.Normal.MaxLevel            = 80
+GlobalScalingLoot.Dungeon.Normal.MinLevelDelta       = 5
+GlobalScalingLoot.Dungeon.Normal.LevelRange          = 4
+GlobalScalingLoot.Dungeon.Normal.MinIlvl             = 0
+GlobalScalingLoot.Dungeon.Normal.MaxIlvl             = 187
+GlobalScalingLoot.Dungeon.Normal.AllowEpic           = 0
 GlobalScalingLoot.Dungeon.Normal.Trash.Chance.Uncommon = 8.0
 GlobalScalingLoot.Dungeon.Normal.Trash.Chance.Rare     = 1.0
 GlobalScalingLoot.Dungeon.Normal.Trash.Chance.Epic     = 0.0
@@ -129,16 +138,16 @@ GlobalScalingLoot.Dungeon.Normal.Boss.Chance.Epic      = 0.0
 GlobalScalingLoot.Dungeon.Normal.Boss.MaxItems         = 1
 
 # --- DUNGEON HEROIC ---
-GlobalScalingLoot.Dungeon.Heroic.Enable             = 1
-GlobalScalingLoot.Dungeon.Heroic.Trash.PoolMode     = 1
-GlobalScalingLoot.Dungeon.Heroic.Boss.PoolMode      = 2
-GlobalScalingLoot.Dungeon.Heroic.MinLevel           = 70
-GlobalScalingLoot.Dungeon.Heroic.MaxLevel           = 80
-GlobalScalingLoot.Dungeon.Heroic.MinLevelDelta      = 5
-GlobalScalingLoot.Dungeon.Heroic.LevelRange         = 4
-GlobalScalingLoot.Dungeon.Heroic.MinIlvl            = 187
-GlobalScalingLoot.Dungeon.Heroic.MaxIlvl            = 200
-GlobalScalingLoot.Dungeon.Heroic.AllowEpic          = 1
+GlobalScalingLoot.Dungeon.Heroic.Enable              = 1
+GlobalScalingLoot.Dungeon.Heroic.Trash.PoolMode      = 1
+GlobalScalingLoot.Dungeon.Heroic.Boss.PoolMode       = 2
+GlobalScalingLoot.Dungeon.Heroic.MinLevel            = 70
+GlobalScalingLoot.Dungeon.Heroic.MaxLevel            = 80
+GlobalScalingLoot.Dungeon.Heroic.MinLevelDelta       = 5
+GlobalScalingLoot.Dungeon.Heroic.LevelRange          = 4
+GlobalScalingLoot.Dungeon.Heroic.MinIlvl             = 187
+GlobalScalingLoot.Dungeon.Heroic.MaxIlvl             = 200
+GlobalScalingLoot.Dungeon.Heroic.AllowEpic           = 1
 GlobalScalingLoot.Dungeon.Heroic.Trash.Chance.Uncommon = 10.0
 GlobalScalingLoot.Dungeon.Heroic.Trash.Chance.Rare     = 2.0
 GlobalScalingLoot.Dungeon.Heroic.Trash.Chance.Epic     = 0.1
@@ -147,40 +156,40 @@ GlobalScalingLoot.Dungeon.Heroic.Boss.Chance.Epic      = 25.0
 GlobalScalingLoot.Dungeon.Heroic.Boss.MaxItems         = 1
 
 # --- RAID NORMAL (10-man / Classic / TBC Raids) ---
-GlobalScalingLoot.Raid.Normal.Enable                = 1
-GlobalScalingLoot.Raid.Normal.Trash.PoolMode        = 3
-GlobalScalingLoot.Raid.Normal.Boss.PoolMode         = 3
-GlobalScalingLoot.Raid.Normal.MinLevel              = 60
-GlobalScalingLoot.Raid.Normal.MaxLevel              = 80
-GlobalScalingLoot.Raid.Normal.MinLevelDelta         = 5
-GlobalScalingLoot.Raid.Normal.LevelRange            = 4
-GlobalScalingLoot.Raid.Normal.MinIlvl               = 200
-GlobalScalingLoot.Raid.Normal.MaxIlvl               = 226
-GlobalScalingLoot.Raid.Normal.AllowEpic             = 1
-GlobalScalingLoot.Raid.Normal.Trash.Chance.Uncommon = 5.0
-GlobalScalingLoot.Raid.Normal.Trash.Chance.Rare     = 2.0
-GlobalScalingLoot.Raid.Normal.Trash.Chance.Epic     = 0.5
-GlobalScalingLoot.Raid.Normal.Boss.Chance.Rare      = 0.0
-GlobalScalingLoot.Raid.Normal.Boss.Chance.Epic      = 100.0
-GlobalScalingLoot.Raid.Normal.Boss.MaxItems         = 2
+GlobalScalingLoot.Raid.Normal.Enable                 = 1
+GlobalScalingLoot.Raid.Normal.Trash.PoolMode         = 3
+GlobalScalingLoot.Raid.Normal.Boss.PoolMode          = 3
+GlobalScalingLoot.Raid.Normal.MinLevel               = 60
+GlobalScalingLoot.Raid.Normal.MaxLevel               = 80
+GlobalScalingLoot.Raid.Normal.MinLevelDelta          = 5
+GlobalScalingLoot.Raid.Normal.LevelRange             = 4
+GlobalScalingLoot.Raid.Normal.MinIlvl                = 200
+GlobalScalingLoot.Raid.Normal.MaxIlvl                = 226
+GlobalScalingLoot.Raid.Normal.AllowEpic              = 1
+GlobalScalingLoot.Raid.Normal.Trash.Chance.Uncommon  = 5.0
+GlobalScalingLoot.Raid.Normal.Trash.Chance.Rare      = 2.0
+GlobalScalingLoot.Raid.Normal.Trash.Chance.Epic      = 0.5
+GlobalScalingLoot.Raid.Normal.Boss.Chance.Rare       = 0.0
+GlobalScalingLoot.Raid.Normal.Boss.Chance.Epic       = 100.0
+GlobalScalingLoot.Raid.Normal.Boss.MaxItems          = 2
 
 # --- RAID HEROIC (25-man / Heroic Raids) ---
-GlobalScalingLoot.Raid.Heroic.Enable                = 1
-GlobalScalingLoot.Raid.Heroic.Trash.PoolMode        = 3
-GlobalScalingLoot.Raid.Heroic.Boss.PoolMode         = 3
-GlobalScalingLoot.Raid.Heroic.MinLevel              = 70
-GlobalScalingLoot.Raid.Heroic.MaxLevel              = 80
-GlobalScalingLoot.Raid.Heroic.MinLevelDelta         = 5
-GlobalScalingLoot.Raid.Heroic.LevelRange            = 4
-GlobalScalingLoot.Raid.Heroic.MinIlvl               = 213
-GlobalScalingLoot.Raid.Heroic.MaxIlvl               = 245
-GlobalScalingLoot.Raid.Heroic.AllowEpic             = 1
-GlobalScalingLoot.Raid.Heroic.Trash.Chance.Uncommon = 5.0
-GlobalScalingLoot.Raid.Heroic.Trash.Chance.Rare     = 2.0
-GlobalScalingLoot.Raid.Heroic.Trash.Chance.Epic     = 1.0
-GlobalScalingLoot.Raid.Heroic.Boss.Chance.Rare      = 0.0
-GlobalScalingLoot.Raid.Heroic.Boss.Chance.Epic      = 100.0
-GlobalScalingLoot.Raid.Heroic.Boss.MaxItems         = 2
+GlobalScalingLoot.Raid.Heroic.Enable                 = 1
+GlobalScalingLoot.Raid.Heroic.Trash.PoolMode         = 3
+GlobalScalingLoot.Raid.Heroic.Boss.PoolMode          = 3
+GlobalScalingLoot.Raid.Heroic.MinLevel               = 70
+GlobalScalingLoot.Raid.Heroic.MaxLevel               = 80
+GlobalScalingLoot.Raid.Heroic.MinLevelDelta          = 5
+GlobalScalingLoot.Raid.Heroic.LevelRange             = 4
+GlobalScalingLoot.Raid.Heroic.MinIlvl                = 213
+GlobalScalingLoot.Raid.Heroic.MaxIlvl                = 245
+GlobalScalingLoot.Raid.Heroic.AllowEpic              = 1
+GlobalScalingLoot.Raid.Heroic.Trash.Chance.Uncommon  = 5.0
+GlobalScalingLoot.Raid.Heroic.Trash.Chance.Rare      = 2.0
+GlobalScalingLoot.Raid.Heroic.Trash.Chance.Epic      = 1.0
+GlobalScalingLoot.Raid.Heroic.Boss.Chance.Rare       = 0.0
+GlobalScalingLoot.Raid.Heroic.Boss.Chance.Epic       = 100.0
+GlobalScalingLoot.Raid.Heroic.Boss.MaxItems          = 2
 
 # Per-Map Instance Boss Overrides (create custom tier progression across Vanilla/TBC raids!)
 # Format: "MapId Difficulty MinIlvl MaxIlvl BossPoolMode BossMaxItems, ..."
@@ -218,6 +227,74 @@ GlobalScalingLoot.BossEmblems.SkipIfAlreadyPresent = 1
 #   Karazhan (532) -> 2 Badges of Justice (29434 or 42) if boss >= Lv 72
 # GlobalScalingLoot.BossEmblems.List = "36 47241 1, 409 45624 2, 532 29434 2"
 GlobalScalingLoot.BossEmblems.List = ""
+
+#==================================================================================================
+# 2c. PERSONAL LOOT (OPTIONAL, 100% DISABLEABLE)
+#
+# Replaces shared dynamic equipment drops with an individual roll per eligible player (bypassing
+# the 3.3.5a 18-slot corpse limit and eliminating Need/Greed roll windows on scaled gear).
+# Native Blizzard mob loot, gold, quest items, mounts, recipes, and CreatureOverrides stay untouched.
+# Players can customize their target spec anytime in-game with: .gsloot lootspec
+#==================================================================================================
+
+# Personal Loot delivery mode:
+#   0 = Disabled (default: classic shared corpse loot with native Group/Raid rolls)
+#   1 = Instant on kill (delivered directly to each eligible player's bags / mail)
+#   2 = On corpse click (each eligible player triggers their roll once when opening the corpse)
+GlobalScalingLoot.PersonalLoot.Mode = 0
+
+# Environments where Personal Loot is active (when Mode = 1 or 2)
+GlobalScalingLoot.PersonalLoot.AffectOverworld = 0
+GlobalScalingLoot.PersonalLoot.AffectDungeons  = 1
+GlobalScalingLoot.PersonalLoot.AffectRaids     = 1
+
+# 1 = Only Bosses use Personal Loot (Trash stays on classic corpse loot to prevent bag spam)
+# 0 = Both Trash and Bosses use Personal Loot
+GlobalScalingLoot.PersonalLoot.BossOnly = 1
+
+# 0 = Only active in Groups / Raids (solo players use classic corpse loot)
+# 1 = Also active when playing solo
+GlobalScalingLoot.PersonalLoot.AllowSolo = 0
+
+# Armor filtering per player:
+#   0 = Disabled (any armor type from the pool)
+#   1 = All armor types wearable by the player's class (recommended: preserves WotLK cross-armor BiS!)
+#   2 = Primary armor type only (Plate for Plate classes at Lv 40+, Mail for Mail at 40+, etc.)
+GlobalScalingLoot.PersonalLoot.ArmorFilterMode = 1
+
+# 1 = Only roll weapons, shields, off-hands, and relics usable by the player's class
+# 0 = Any weapon/off-hand from the pool
+GlobalScalingLoot.PersonalLoot.MatchClassWeapons = 1
+
+# 1 = Prioritize fixed stats and random enchant suffixes matching the player's active spec (or .gsloot lootspec)
+# 0 = Unfiltered stats (ideal for hybrid builds / off-spec farming)
+GlobalScalingLoot.PersonalLoot.PreferSpecStats = 1
+
+# Multiplier applied to drop chances per player in Personal Loot mode (e.g., 0.5 = half chance, 1.0 = normal)
+GlobalScalingLoot.PersonalLoot.ChanceMultiplier = 1.0
+
+# Maximum personal equipment items a single player can receive per corpse (1..4)
+GlobalScalingLoot.PersonalLoot.MaxItemsPerPlayer = 1
+
+# Send personal loot via in-game mail if the player's bags are full
+GlobalScalingLoot.PersonalLoot.SendMailIfBagFull = 1
+
+#==================================================================================================
+# 2d. SHARED GROUP QUEST DROPS (OPTIONAL QOL)
+#
+# Makes legacy non-personal quest drop items (collection drops lacking ITEM_FLAG_MULTI_DROP)
+# lootable by every eligible group member who has the quest, mirroring newer expansions.
+# Strictly ignores solo play, follow_loot_rules drops, quest starters (boss heads), Legendaries,
+# Battlegrounds/Arenas, and Raids (by default).
+#==================================================================================================
+
+GlobalScalingLoot.GroupQuestDrops.Enable          = 0
+GlobalScalingLoot.GroupQuestDrops.AffectOverworld = 1
+GlobalScalingLoot.GroupQuestDrops.AffectDungeons  = 1
+GlobalScalingLoot.GroupQuestDrops.AffectRaids     = 0
+
+# Comma-separated Quest Item IDs to keep strictly single-looter (never shared)
+GlobalScalingLoot.GroupQuestDrops.ExcludedItems   = ""
 
 #==================================================================================================
 # 3. SCALED QUEST EQUIPMENT REWARDS
@@ -266,7 +343,7 @@ GlobalScalingLoot.Quest.AllowQualityFallback = 0
 GlobalScalingLoot.Quest.RespectFactionAndClass = 1
 
 # Prioritize items and random enchant suffixes matching the player's active class & talent spec
-# (distinguishes Tank, Healer, Melee Str/Agi, Ranged Agi, and Caster DPS automatically)
+# (distinguishes Tank, Healer, Melee Str/Agi, Ranged Agi, and Caster DPS; respects .gsloot lootspec)
 GlobalScalingLoot.Quest.PreferSpecStats = 1
 
 # Send the scaled reward via in-game mail if the player's bags are full
@@ -307,8 +384,9 @@ GlobalScalingLoot.CreatureOverrides.List = ""
 
 GlobalScalingLoot.ChestOverrides.Enable = 1
 
-# Safeguard 1: Check mod-global-scaling's live config via sConfigMgr (no C++ dependency)
-# Requires GlobalScaling.Enable = 1 and active BaseLevel >= Rule MinLevel (when FollowPlayer is off)
+# Safeguard 1 & 4: Check mod-global-scaling's live config via sConfigMgr (no C++ dependency)
+# Requires GlobalScaling.Enable = 1, map not in ExcludedMaps, and BaseLevel >= Rule MinLevel
+# (when FollowPlayer is off), in addition to PlayerLevel >= Rule MinLevel.
 GlobalScalingLoot.ChestOverrides.CheckGlobalScalingConfig = 1
 
 # Safeguard 2: Require zero living hostile creatures within HostileCheckRadius of the chest
