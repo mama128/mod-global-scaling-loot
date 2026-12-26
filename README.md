@@ -1,6 +1,6 @@
-# mod-global-scaling-loot
+# mod-global-scaling-loot (AzerothCore 3.3.5a)
 
-![mod-global-scaling](https://raw.githubusercontent.com/mama128/mod-global-scaling/main/Banner.png)
+![mod-global-scaling-loot](https://raw.githubusercontent.com/mama128/mod-global-scaling/main/Banner.png)
 
 **Standalone companion module for [`mod-global-scaling`](https://github.com/mama128/mod-global-scaling) (AzerothCore 3.3.5a).**
 
@@ -8,67 +8,74 @@
 
 > **Zero Hard Dependency:** While designed specifically as the loot companion to `mod-global-scaling`, this module compiles and runs completely independently. It automatically detects scaled creatures by comparing their live level against their native `creature_template` max level, and optionally reads `mod-global-scaling`'s live settings via `sConfigMgr` for chest anti-abuse checks.
 
----
-
 > **Looking for the core level, stat, and spell scaling engine?** Check out **[mod-global-scaling](https://github.com/mama128/mod-global-scaling)**.
 >
 > **Want to customize boss encounters beyond levels and stats, such as CC immunity for Vanilla bosses?** Check out **[mod-epic-bosses](https://github.com/mama128/mod-epic-bosses)**.
 
+> 📋 **Recent Changes:** See [CHANGELOG.md](CHANGELOG.md) for the full version history.
+
 ---
 
-## Key Features
+## 🛡️ Non-Intrusive & Safe In-Memory Architecture
 
-### 1. In-Memory Equipment Pools (Zero DB Writes)
+- **Zero Database or Client Modifications:** Everything runs in server memory using read-only startup queries against your existing loot tables. Nothing is written to SQL (`creature_loot_template`, `item_template`, etc.) and no client `.dbc` / MPQ patch is required.
+- **Hot-Reload & Full Reversibility:** Disabling the module or adjusting `mod_global_scaling_loot.conf` via `.reload config` takes effect cleanly without leaving any trace in your database.
+
+---
+
+## ✨ Key Features
+
+<details>
+<summary><strong>1. In-Memory Equipment Pools (Zero DB Writes)</strong></summary>
+
 At server startup (`OnStartup`), the module performs read-only queries against your existing loot tables and builds three clean, indexed equipment pools in RAM:
-* **Overworld BoE Pool (`PoolMode = 1`):** Built strictly from real Overworld creatures (Maps `0, 1, 530, 571`), excluding World Bosses (`rank == 3`), Dungeons, Raids, and BoP gear. Uses an automatic Vanilla / TBC / WotLK world-drop `ItemLevel` curve (capped at iLvl 200 by default) so a Lv 80 boar never drops Ulduar/ToC/ICC raid BoEs.
-* **Dungeon Pool (`PoolMode = 2`):** BoP and BoE equipment sourced from real Dungeon creatures and boss caches.
-* **Raid Pool (`PoolMode = 3`):** BoP and BoE equipment sourced from real Raid creatures and boss caches.
-* **Combined Modes (`PoolMode = 4` / `5`):** Combine Dungeon + Raid or all three pools freely.
-* **Global Anti-Pollution Filters:** Excludes Legendaries, PvP items (Honor/Resilience), Reputation gear, and Profession-locked items by default (all configurable). Automatically rolls valid `RandomProperty` / `RandomSuffix` enchantments on green world drops.
+- **Overworld BoE Pool (`PoolMode = 1`):** Built strictly from real Overworld creatures (Maps `0, 1, 530, 571`), excluding World Bosses (`rank == 3`), Dungeons, Raids, and BoP gear. Uses an automatic Vanilla / TBC / WotLK world-drop `ItemLevel` curve (capped at iLvl 200 by default) so a Lv 80 boar never drops Ulduar/ToC/ICC raid BoEs.
+- **Dungeon Pool (`PoolMode = 2`):** BoP and BoE equipment sourced from real Dungeon creatures and boss caches.
+- **Raid Pool (`PoolMode = 3`):** BoP and BoE equipment sourced from real Raid creatures and boss caches.
+- **Combined Modes (`PoolMode = 4` / `5`):** Combine Dungeon + Raid or all three pools freely.
+- **Global Anti-Pollution Filters:** Excludes Legendaries, PvP items (Honor/Resilience), Reputation gear, and Profession-locked items by default (all configurable). Automatically rolls valid `RandomProperty` / `RandomSuffix` enchantments on green world drops.
 
-### 2. Dynamic Overworld, Dungeon & Raid Scaling
-* **Level-Bracket Matching:** Drops scale dynamically to `[ScaledLevel - LevelRange .. ScaledLevel]` (e.g., a Durotar boar scaled to Lv 40 rolls Lv 36–40 BoE gear; scaled to Lv 72, it rolls Lv 68–72 gear).
-* **Native Mob Protection (`MinLevelDelta`):** Prevents native high-level mobs (e.g., Lv 80 Northrend mobs) from receiving unintended double drops.
-* **Per-Difficulty Anti-Farm Controls:** Separate configuration blocks for **Overworld**, **Dungeon Normal**, **Dungeon Heroic**, **Raid Normal**, and **Raid Heroic** — each with its own `PoolMode`, `MinLevel`/`MaxLevel`, `MinIlvl`/`MaxIlvl`, `AllowEpic`, and per-rank drop chances.
-* **Custom Raid Progression (`Instance.MapOverrides`):** Define per-map `MinIlvl` / `MaxIlvl` tiers to build an authentic progression ladder across scaled Classic and TBC raids (e.g., MC iLvl 200–213 → BWL iLvl 213–226 → AQ40 iLvl 226–232).
+</details>
 
-### 3. Scaled Quest Equipment Rewards
+<details>
+<summary><strong>2. Dynamic Overworld, Dungeon & Raid Scaling</strong></summary>
+
+- **Level-Bracket Matching:** Drops scale dynamically to `[ScaledLevel - LevelRange .. ScaledLevel]` (e.g., a Durotar boar scaled to Lv 40 rolls Lv 36–40 BoE gear; scaled to Lv 72, it rolls Lv 68–72 gear).
+- **Native Mob Protection (`MinLevelDelta`):** Prevents native high-level mobs (e.g., Lv 80 Northrend mobs) from receiving unintended double drops.
+- **Per-Difficulty Anti-Farm Controls:** Separate configuration blocks for **Overworld**, **Dungeon Normal**, **Dungeon Heroic**, **Raid Normal**, and **Raid Heroic** — each with its own `PoolMode`, `MinLevel`/`MaxLevel`, `MinIlvl`/`MaxIlvl`, `AllowEpic`, and per-rank drop chances.
+- **Custom Raid Progression (`Instance.MapOverrides`):** Define per-map `MinIlvl` / `MaxIlvl` tiers to build an authentic progression ladder across scaled Classic and TBC raids (e.g., MC iLvl 200–213 → BWL iLvl 213–226 → AQ40 iLvl 226–232).
+
+</details>
+
+<details>
+<summary><strong>3. Scaled Quest Equipment Rewards</strong></summary>
+
 When turning in a lower-level quest that rewards equipment (chosen or fixed), the module grants a bonus world-drop item that **strictly matches**:
-* **Item Class & SubClass** (Cloth, Leather, Mail, Plate, exact Weapon type)
-* **Equipment Slot** (normalizes `INVTYPE_ROBE` with `INVTYPE_CHEST`)
-* **Item Quality** (Poor/Grey, Common/White, Uncommon/Green, Rare/Blue, Epic/Purple — individually toggleable)
-* **Closest Level At or Below Player Level:** Respects `MinPlayerLevel` / `MaxPlayerLevel` (default `1–79`) and `MinLevelDelta` (default `3`) to avoid cluttering native same-level or Lv 80 quests, checks faction/class usability flags, and automatically mails the reward via in-game mail (`MailDraft`) if bags are full.
+- **Item Class & SubClass** (Cloth, Leather, Mail, Plate, exact Weapon type)
+- **Equipment Slot** (normalizes `INVTYPE_ROBE` with `INVTYPE_CHEST`)
+- **Item Quality** (Poor/Grey, Common/White, Uncommon/Green, Rare/Blue, Epic/Purple — individually toggleable)
+- **Closest Level At or Below Player Level:** Respects `MinPlayerLevel` / `MaxPlayerLevel` (default `1–79`) and `MinLevelDelta` (default `3`) to avoid cluttering native same-level or Lv 80 quests, checks faction/class usability flags, and automatically mails the reward via in-game mail (`MailDraft`) if bags are full.
 
-### 4. Donor Creature & Chest Overrides (Bypass System)
-* **Creature-to-Creature Overrides (`CreatureOverrides.List`):** Let any specific scaled creature also roll loot from a higher-level donor creature (e.g., Durotar Mottled Boar rolling Borean Tundra Mammoth gear). **Bypasses** dynamic Overworld/Dungeon/Raid caps while keeping an optional `LiveLevel >= DonorMinLevel` safety check.
-* **Chest-to-Chest Overrides (`ChestOverrides.List`):** Supports multi-tier `MinLevel` rules on the same chest (automatically picking the highest tier satisfied by the opening player), protected by **4 anti-abuse safeguards**:
+</details>
+
+<details>
+<summary><strong>4. Donor Creature & Chest Overrides (Bypass System)</strong></summary>
+
+- **Creature-to-Creature Overrides (`CreatureOverrides.List`):** Let any specific scaled creature also roll loot from a higher-level donor creature (e.g., Durotar Mottled Boar rolling Borean Tundra Mammoth gear). **Bypasses** dynamic Overworld/Dungeon/Raid caps while keeping an optional `LiveLevel >= DonorMinLevel` safety check.
+- **Chest-to-Chest Overrides (`ChestOverrides.List`):** Supports multi-tier `MinLevel` rules on the same chest (automatically picking the highest tier satisfied by the opening player), protected by **4 anti-abuse safeguards**:
   1. Player level `>= MinLevel`, plus active `GlobalScaling.BaseLevel >= MinLevel` via `sConfigMgr` (when `FollowPlayer` is off).
   2. No living hostile creatures within `HostileCheckRadius` (default 25 yd) — prevents stealth/ninja-looting without clearing scaled guards.
   3. Player must be out of combat.
   4. Automatically disabled if scaling is turned off or the map is in `ExcludedMaps`.
 
----
-
-## Installation
-
-1. Clone this repository into your AzerothCore `modules/` directory:
-   ```bash
-   cd /path/to/azerothcore-wotlk/modules
-   git clone https://github.com/mama128/mod-global-scaling-loot.git mod-global-scaling-loot
-   ```
-2. Re-run **CMake** (Configure & Generate) — AzerothCore auto-discovers `src/` and `conf/` automatically without requiring a local `CMakeLists.txt`.
-3. Compile `worldserver`.
-4. Copy `mod_global_scaling_loot.conf.dist` to `mod_global_scaling_loot.conf` in your server's `configs/modules/` directory and customize to your liking.
-5. Start `worldserver` and verify the startup log:
-   ```text
-   mod-global-scaling-loot: Built RAM pools -> Overworld BoE (...) | Dungeon (...) | Raid (...)
-   ```
-
-> **Hot-Reloading:** Most configuration options support live `.reload config` in-game. If you edit global pool filters (`Filter.*` or `ExcludedItems`), run `.gsloot rebuild` to refresh the RAM pools without restarting.
+</details>
 
 ---
 
-## In-Game Commands (`.gsloot`)
+## 🛠️ In-Game Commands (`.gsloot`)
+
+<details>
+<summary><strong>Click to view all <code>.gsloot</code> commands</strong></summary>
 
 | Command | Permission | Description |
 | :--- | :--- | :--- |
@@ -77,9 +84,14 @@ When turning in a lower-level quest that rewards equipment (chosen or fixed), th
 | `.gsloot test <level> [pool] [quality]` | Admin | Simulates a dynamic equipment roll without killing a mob (e.g., `.gsloot test 40 overworld green`, `.gsloot test 80 raid epic`). |
 | `.gsloot rebuild` | Admin | Rebuilds the in-memory Overworld, Dungeon, and Raid equipment pools on the fly. |
 
+</details>
+
 ---
 
-## Configuration Examples
+## ⚙️ Configuration Examples
+
+<details>
+<summary><strong>Click to view configuration examples (Anti-Farm, Raid Tiers, Donor Overrides)</strong></summary>
 
 ### Prevent Lv 80 Farming in Normal Dungeons
 ```ini
@@ -103,11 +115,32 @@ GlobalScalingLoot.CreatureOverrides.List = "3098 25743 25.0"
 GlobalScalingLoot.ChestOverrides.List = "2843 2850 40 100.0, 2843 190172 75 100.0"
 ```
 
+</details>
+
+---
+
+## ⚙️ Installation & Usage
+
+1. Clone this repository into your AzerothCore `modules/` directory:
+   ```bash
+   cd /path/to/azerothcore-wotlk/modules
+   git clone https://github.com/mama128/mod-global-scaling-loot.git mod-global-scaling-loot
+   ```
+2. Re-run **CMake** (Configure & Generate) — AzerothCore auto-discovers `src/` and `conf/` automatically without requiring a local `CMakeLists.txt`.
+3. Compile `worldserver`.
+4. Copy `mod_global_scaling_loot.conf.dist` to `mod_global_scaling_loot.conf` in your server's `configs/modules/` directory and customize to your liking.
+5. Start `worldserver` and verify the startup log:
+   ```text
+   mod-global-scaling-loot: Built RAM pools -> Overworld BoE (...) | Dungeon (...) | Raid (...)
+   ```
+
+> **Hot-Reloading:** Most configuration options support live `.reload config` in-game. If you edit global pool filters (`Filter.*` or `ExcludedItems`), run `.gsloot rebuild` to refresh the RAM pools without restarting.
+
 ---
 
 ## Compatibility & License
 
-* **Core:** AzerothCore WotLK 3.3.5a (modern `creature.id` DB schema)
-* **Companion:** [`mod-global-scaling`](https://github.com/mama128/mod-global-scaling) (optional but recommended)
-* **Compatible with:** `mod-playerbots` and standard group/solo loot systems
-* **License:** GNU AGPL v3
+- **Core:** AzerothCore WotLK 3.3.5a (modern `creature.id` DB schema)
+- **Companion:** [`mod-global-scaling`](https://github.com/mama128/mod-global-scaling) (optional but recommended)
+- **Compatible with:** `mod-playerbots` and standard group/solo loot systems
+- **License:** GNU AGPL v3
