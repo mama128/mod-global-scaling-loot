@@ -6,6 +6,8 @@
 #include "GlobalScalingLoot.hpp"
 #include "DatabaseEnv.h"
 #include "DBCStores.h"
+#include "SpellMgr.h"
+#include "SpellInfo.h"
 #include "ObjectMgr.h"
 #include "ObjectAccessor.h"
 #include "Group.h"
@@ -236,6 +238,24 @@ namespace GlobalScalingLoot
         IDX_COUNT     = 3
     };
 
+    enum StatArchetype : uint8
+    {
+        ARCH_MELEE_STR   = 0,
+        ARCH_TANK_STR    = 1,
+        ARCH_MELEE_AGI   = 2,
+        ARCH_TANK_AGI    = 3,
+        ARCH_RANGED_AGI  = 4,
+        ARCH_CASTER_DPS  = 5,
+        ARCH_HEALER      = 6
+    };
+
+    struct StatEval
+    {
+        int32 Score = 0;
+        bool  HasGoodStat = false;
+        bool  HasBadStat  = false;
+    };
+
     struct PoolItemEntry
     {
         uint32 ItemId = 0;
@@ -378,6 +398,7 @@ namespace GlobalScalingLoot
     uint32 QuestMaxIlvl = 200;
     bool   QuestAllowQualityFallback = false;
     bool   QuestRespectFactionAndClass = true;
+    bool   QuestPreferSpecStats = true;
     bool   QuestSendMailIfBagFull = true;
     uint32 QuestExcludeRepeatable = 1;
     std::set<uint32> QuestExcludedQuests;
@@ -405,6 +426,546 @@ namespace GlobalScalingLoot
     std::unordered_set<uint64> ProcessedCreatures;
     std::unordered_set<uint64> ProcessedChests;
     std::unordered_map<uint64, std::vector<uint32>> PendingQuestRewardItems;
+
+    char const* GetArchetypeLabel(StatArchetype arch)
+    {
+        switch (arch)
+        {
+            case ARCH_MELEE_STR:  return "Melee (Str)";
+            case ARCH_TANK_STR:   return "Tank (Str)";
+            case ARCH_MELEE_AGI:  return "Melee (Agi)";
+            case ARCH_TANK_AGI:   return "Tank (Agi)";
+            case ARCH_RANGED_AGI: return "Ranged (Agi)";
+            case ARCH_CASTER_DPS: return "Caster DPS";
+            case ARCH_HEALER:     return "Healer";
+            default:              return "Unknown";
+        }
+    }
+
+    // Detects the player's active role/stat archetype from their active talent tree, presence, or form.
+    StatArchetype DetectPlayerArchetype(Player* player)
+    {
+        if (!player)
+            return ARCH_MELEE_STR;
+
+        uint8 cls = player->getClass();
+        uint32 const* tabPages = GetTalentTabPages(cls);
+        uint32 treePoints[3] = { 0, 0, 0 };
+
+        if (tabPages)
+        {
+            std::unordered_map<uint32, uint32> maxRankByTalent;
+            for (auto const& pair : player->GetTalentMap())
+            {
+                PlayerTalent* pt = pair.second;
+                if (!pt || pt->State == PLAYERSPELL_REMOVED || !pt->IsInSpec(player->GetActiveSpec()))
+                    continue;
+
+                if (TalentSpellPos const* pos = GetTalentSpellPos(pair.first))
+                {
+                    uint32 pts = static_cast<uint32>(pos->rank) + 1u;
+                    auto& cur = maxRankByTalent[pos->talent_id];
+                    if (pts > cur)
+                        cur = pts;
+                }
+            }
+
+            for (auto const& kv : maxRankByTalent)
+            {
+                if (TalentEntry const* tInfo = sTalentStore.LookupEntry(kv.first))
+                {
+                    for (uint8 t = 0; t < 3; ++t)
+                    {
+                        if (tInfo->TalentTab == tabPages[t])
+                        {
+                            treePoints[t] += kv.second;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        int32 domTree = -1;
+        uint32 bestPts = 0;
+        for (int32 t = 0; t < 3; ++t)
+        {
+            if (treePoints[t] > bestPts)
+            {
+                bestPts = treePoints[t];
+                domTree = t;
+            }
+        }
+
+        switch (cls)
+        {
+            case CLASS_WARRIOR:
+                return (domTree == 2) ? ARCH_TANK_STR : ARCH_MELEE_STR;
+
+            case CLASS_PALADIN:
+                if (domTree == 0) return ARCH_HEALER;    // Holy
+                if (domTree == 1) return ARCH_TANK_STR;  // Protection
+                return ARCH_MELEE_STR;                   // Retribution (or leveling < Lv 10)
+
+            case CLASS_HUNTER:
+                return ARCH_RANGED_AGI;
+
+            case CLASS_ROGUE:
+                return ARCH_MELEE_AGI;
+
+            case CLASS_PRIEST:
+                return (domTree == 2) ? ARCH_CASTER_DPS : ARCH_HEALER;
+
+            case CLASS_DEATH_KNIGHT:
+            {
+                // In WotLK 3.3.5a all 3 DK trees can tank or DPS: detect Tank via Frost Presence (48263) or equipped Defense rating.
+                bool hasFrostPresence = player->HasAura(48263);
+                bool hasDefenseGear = (player->GetUInt32Value(PLAYER_FIELD_COMBAT_RATING_1 + CR_DEFENSE_SKILL) > 0);
+                return (hasFrostPresence || hasDefenseGear) ? ARCH_TANK_STR : ARCH_MELEE_STR;
+            }
+
+            case CLASS_SHAMAN:
+                if (domTree == 0) return ARCH_CASTER_DPS; // Elemental
+                if (domTree == 2) return ARCH_HEALER;     // Restoration
+                return ARCH_MELEE_AGI;                    // Enhancement (or leveling < Lv 10)
+
+            case CLASS_MAGE:
+            case CLASS_WARLOCK:
+                return ARCH_CASTER_DPS;
+
+            case CLASS_DRUID:
+                if (domTree == 0) return ARCH_CASTER_DPS; // Balance
+                if (domTree == 2) return ARCH_HEALER;     // Restoration
+                if (domTree == 1 && (player->GetShapeshiftForm() == FORM_BEAR || player->GetShapeshiftForm() == FORM_DIREBEAR))
+                    return ARCH_TANK_AGI;                 // Feral Bear
+                return ARCH_MELEE_AGI;                    // Feral Cat (or leveling < Lv 10)
+
+            default:
+                return ARCH_MELEE_STR;
+        }
+    }
+
+    int32 GetStatWeightForSpec(StatArchetype arch, uint8 playerClass, uint32 statType)
+    {
+        switch (arch)
+        {
+            case ARCH_TANK_STR:
+                switch (statType)
+                {
+                    case ITEM_MOD_DEFENSE_SKILL_RATING:
+                    case ITEM_MOD_DODGE_RATING:
+                    case ITEM_MOD_PARRY_RATING:         return 3;
+                    case ITEM_MOD_BLOCK_RATING:
+                    case ITEM_MOD_BLOCK_VALUE:          return (playerClass == CLASS_DEATH_KNIGHT) ? -3 : 3;
+                    case ITEM_MOD_STAMINA:
+                    case ITEM_MOD_STRENGTH:
+                    case ITEM_MOD_EXPERTISE_RATING:
+                    case ITEM_MOD_HIT_RATING:
+                    case ITEM_MOD_HIT_MELEE_RATING:     return 2;
+                    case ITEM_MOD_AGILITY:
+                    case ITEM_MOD_ATTACK_POWER:
+                    case ITEM_MOD_HEALTH:
+                    case ITEM_MOD_HEALTH_REGEN:         return 1;
+                    case ITEM_MOD_INTELLECT:
+                    case ITEM_MOD_SPIRIT:
+                    case ITEM_MOD_SPELL_POWER:
+                    case ITEM_MOD_SPELL_HEALING_DONE:
+                    case ITEM_MOD_SPELL_DAMAGE_DONE:
+                    case ITEM_MOD_MANA_REGENERATION:
+                    case ITEM_MOD_MANA:
+                    case ITEM_MOD_HIT_SPELL_RATING:
+                    case ITEM_MOD_CRIT_SPELL_RATING:
+                    case ITEM_MOD_HASTE_SPELL_RATING:
+                    case ITEM_MOD_SPELL_PENETRATION:
+                    case ITEM_MOD_RANGED_ATTACK_POWER:  return -4;
+                    default:                            return 0;
+                }
+
+            case ARCH_MELEE_STR:
+                switch (statType)
+                {
+                    case ITEM_MOD_STRENGTH:
+                    case ITEM_MOD_ATTACK_POWER:
+                    case ITEM_MOD_CRIT_RATING:
+                    case ITEM_MOD_CRIT_MELEE_RATING:
+                    case ITEM_MOD_HIT_RATING:
+                    case ITEM_MOD_HIT_MELEE_RATING:
+                    case ITEM_MOD_EXPERTISE_RATING:
+                    case ITEM_MOD_ARMOR_PENETRATION_RATING:
+                    case ITEM_MOD_HASTE_RATING:
+                    case ITEM_MOD_HASTE_MELEE_RATING:   return 3;
+                    case ITEM_MOD_AGILITY:
+                    case ITEM_MOD_STAMINA:              return 1;
+                    case ITEM_MOD_DEFENSE_SKILL_RATING:
+                    case ITEM_MOD_DODGE_RATING:
+                    case ITEM_MOD_PARRY_RATING:
+                    case ITEM_MOD_BLOCK_RATING:
+                    case ITEM_MOD_BLOCK_VALUE:          return -3;
+                    case ITEM_MOD_INTELLECT:
+                    case ITEM_MOD_SPIRIT:
+                    case ITEM_MOD_SPELL_POWER:
+                    case ITEM_MOD_SPELL_HEALING_DONE:
+                    case ITEM_MOD_SPELL_DAMAGE_DONE:
+                    case ITEM_MOD_MANA_REGENERATION:
+                    case ITEM_MOD_MANA:
+                    case ITEM_MOD_HIT_SPELL_RATING:
+                    case ITEM_MOD_CRIT_SPELL_RATING:
+                    case ITEM_MOD_HASTE_SPELL_RATING:
+                    case ITEM_MOD_SPELL_PENETRATION:
+                    case ITEM_MOD_RANGED_ATTACK_POWER:  return -4;
+                    default:                            return 0;
+                }
+
+            case ARCH_MELEE_AGI:
+                switch (statType)
+                {
+                    case ITEM_MOD_AGILITY:
+                    case ITEM_MOD_ATTACK_POWER:
+                    case ITEM_MOD_CRIT_RATING:
+                    case ITEM_MOD_CRIT_MELEE_RATING:
+                    case ITEM_MOD_HIT_RATING:
+                    case ITEM_MOD_HIT_MELEE_RATING:
+                    case ITEM_MOD_EXPERTISE_RATING:
+                    case ITEM_MOD_HASTE_RATING:
+                    case ITEM_MOD_HASTE_MELEE_RATING:
+                    case ITEM_MOD_ARMOR_PENETRATION_RATING: return 3;
+                    case ITEM_MOD_STAMINA:
+                    case ITEM_MOD_STRENGTH:             return 1;
+                    case ITEM_MOD_INTELLECT:            return (playerClass == CLASS_SHAMAN) ? 1 : -4;
+                    case ITEM_MOD_SPELL_POWER:
+                    case ITEM_MOD_SPELL_DAMAGE_DONE:    return (playerClass == CLASS_SHAMAN) ? 1 : -4;
+                    case ITEM_MOD_DEFENSE_SKILL_RATING:
+                    case ITEM_MOD_DODGE_RATING:
+                    case ITEM_MOD_PARRY_RATING:
+                    case ITEM_MOD_BLOCK_RATING:
+                    case ITEM_MOD_BLOCK_VALUE:          return -3;
+                    case ITEM_MOD_SPIRIT:
+                    case ITEM_MOD_MANA_REGENERATION:
+                    case ITEM_MOD_SPELL_HEALING_DONE:
+                    case ITEM_MOD_RANGED_ATTACK_POWER:
+                    case ITEM_MOD_SPELL_PENETRATION:    return -4;
+                    default:                            return 0;
+                }
+
+            case ARCH_TANK_AGI:
+                switch (statType)
+                {
+                    case ITEM_MOD_AGILITY:
+                    case ITEM_MOD_STAMINA:
+                    case ITEM_MOD_DODGE_RATING:
+                    case ITEM_MOD_DEFENSE_SKILL_RATING: return 3;
+                    case ITEM_MOD_EXPERTISE_RATING:
+                    case ITEM_MOD_HIT_RATING:
+                    case ITEM_MOD_HIT_MELEE_RATING:
+                    case ITEM_MOD_ATTACK_POWER:
+                    case ITEM_MOD_STRENGTH:
+                    case ITEM_MOD_CRIT_RATING:          return 2;
+                    case ITEM_MOD_INTELLECT:
+                    case ITEM_MOD_SPIRIT:
+                    case ITEM_MOD_SPELL_POWER:
+                    case ITEM_MOD_SPELL_HEALING_DONE:
+                    case ITEM_MOD_SPELL_DAMAGE_DONE:
+                    case ITEM_MOD_MANA_REGENERATION:
+                    case ITEM_MOD_MANA:
+                    case ITEM_MOD_PARRY_RATING:
+                    case ITEM_MOD_BLOCK_RATING:
+                    case ITEM_MOD_BLOCK_VALUE:
+                    case ITEM_MOD_RANGED_ATTACK_POWER:  return -4;
+                    default:                            return 0;
+                }
+
+            case ARCH_RANGED_AGI:
+                switch (statType)
+                {
+                    case ITEM_MOD_AGILITY:
+                    case ITEM_MOD_ATTACK_POWER:
+                    case ITEM_MOD_RANGED_ATTACK_POWER:
+                    case ITEM_MOD_CRIT_RATING:
+                    case ITEM_MOD_CRIT_RANGED_RATING:
+                    case ITEM_MOD_HIT_RATING:
+                    case ITEM_MOD_HIT_RANGED_RATING:
+                    case ITEM_MOD_ARMOR_PENETRATION_RATING:
+                    case ITEM_MOD_HASTE_RATING:
+                    case ITEM_MOD_HASTE_RANGED_RATING:  return 3;
+                    case ITEM_MOD_INTELLECT:
+                    case ITEM_MOD_STAMINA:
+                    case ITEM_MOD_MANA_REGENERATION:    return 1;
+                    case ITEM_MOD_STRENGTH:
+                    case ITEM_MOD_SPIRIT:
+                    case ITEM_MOD_SPELL_POWER:
+                    case ITEM_MOD_SPELL_HEALING_DONE:
+                    case ITEM_MOD_SPELL_DAMAGE_DONE:
+                    case ITEM_MOD_EXPERTISE_RATING:
+                    case ITEM_MOD_DEFENSE_SKILL_RATING:
+                    case ITEM_MOD_DODGE_RATING:
+                    case ITEM_MOD_PARRY_RATING:
+                    case ITEM_MOD_BLOCK_RATING:
+                    case ITEM_MOD_BLOCK_VALUE:
+                    case ITEM_MOD_HIT_SPELL_RATING:
+                    case ITEM_MOD_CRIT_SPELL_RATING:
+                    case ITEM_MOD_HASTE_SPELL_RATING:   return -4;
+                    default:                            return 0;
+                }
+
+            case ARCH_CASTER_DPS:
+                switch (statType)
+                {
+                    case ITEM_MOD_INTELLECT:
+                    case ITEM_MOD_SPELL_POWER:
+                    case ITEM_MOD_SPELL_DAMAGE_DONE:
+                    case ITEM_MOD_HIT_RATING:
+                    case ITEM_MOD_HIT_SPELL_RATING:
+                    case ITEM_MOD_CRIT_RATING:
+                    case ITEM_MOD_CRIT_SPELL_RATING:
+                    case ITEM_MOD_HASTE_RATING:
+                    case ITEM_MOD_HASTE_SPELL_RATING:   return 3;
+                    case ITEM_MOD_SPIRIT:               return (playerClass == CLASS_SHAMAN) ? 0 : 2;
+                    case ITEM_MOD_MANA_REGENERATION:    return (playerClass == CLASS_SHAMAN) ? 1 : 0;
+                    case ITEM_MOD_STAMINA:
+                    case ITEM_MOD_MANA:
+                    case ITEM_MOD_SPELL_PENETRATION:    return 1;
+                    case ITEM_MOD_STRENGTH:
+                    case ITEM_MOD_AGILITY:
+                    case ITEM_MOD_ATTACK_POWER:
+                    case ITEM_MOD_RANGED_ATTACK_POWER:
+                    case ITEM_MOD_ARMOR_PENETRATION_RATING:
+                    case ITEM_MOD_EXPERTISE_RATING:
+                    case ITEM_MOD_DEFENSE_SKILL_RATING:
+                    case ITEM_MOD_DODGE_RATING:
+                    case ITEM_MOD_PARRY_RATING:
+                    case ITEM_MOD_BLOCK_RATING:
+                    case ITEM_MOD_BLOCK_VALUE:
+                    case ITEM_MOD_HIT_MELEE_RATING:
+                    case ITEM_MOD_HIT_RANGED_RATING:
+                    case ITEM_MOD_CRIT_MELEE_RATING:
+                    case ITEM_MOD_CRIT_RANGED_RATING:
+                    case ITEM_MOD_HASTE_MELEE_RATING:
+                    case ITEM_MOD_HASTE_RANGED_RATING:  return -4;
+                    default:                            return 0;
+                }
+
+            case ARCH_HEALER:
+                switch (statType)
+                {
+                    case ITEM_MOD_INTELLECT:
+                    case ITEM_MOD_SPELL_POWER:
+                    case ITEM_MOD_SPELL_HEALING_DONE:
+                    case ITEM_MOD_HASTE_RATING:
+                    case ITEM_MOD_HASTE_SPELL_RATING:
+                    case ITEM_MOD_CRIT_RATING:
+                    case ITEM_MOD_CRIT_SPELL_RATING:
+                    case ITEM_MOD_MANA_REGENERATION:    return 3;
+                    case ITEM_MOD_SPIRIT:               return (playerClass == CLASS_PRIEST || playerClass == CLASS_DRUID) ? 3 : 1;
+                    case ITEM_MOD_STAMINA:
+                    case ITEM_MOD_MANA:                 return 1;
+                    case ITEM_MOD_HIT_RATING:
+                    case ITEM_MOD_HIT_SPELL_RATING:
+                    case ITEM_MOD_SPELL_PENETRATION:    return -3;
+                    case ITEM_MOD_STRENGTH:
+                    case ITEM_MOD_AGILITY:
+                    case ITEM_MOD_ATTACK_POWER:
+                    case ITEM_MOD_RANGED_ATTACK_POWER:
+                    case ITEM_MOD_ARMOR_PENETRATION_RATING:
+                    case ITEM_MOD_EXPERTISE_RATING:
+                    case ITEM_MOD_DEFENSE_SKILL_RATING:
+                    case ITEM_MOD_DODGE_RATING:
+                    case ITEM_MOD_PARRY_RATING:
+                    case ITEM_MOD_BLOCK_RATING:
+                    case ITEM_MOD_BLOCK_VALUE:
+                    case ITEM_MOD_HIT_MELEE_RATING:
+                    case ITEM_MOD_HIT_RANGED_RATING:
+                    case ITEM_MOD_CRIT_MELEE_RATING:
+                    case ITEM_MOD_CRIT_RANGED_RATING:
+                    case ITEM_MOD_HASTE_MELEE_RATING:
+                    case ITEM_MOD_HASTE_RANGED_RATING:  return -4;
+                    default:                            return 0;
+                }
+        }
+
+        return 0;
+    }
+
+    void AccumulateStatScore(StatArchetype arch, uint8 playerClass, uint32 statType, StatEval& eval)
+    {
+        int32 w = GetStatWeightForSpec(arch, playerClass, statType);
+        eval.Score += w;
+        if (w >= 2)
+            eval.HasGoodStat = true;
+        else if (w <= -3)
+            eval.HasBadStat = true;
+    }
+
+    void EvaluateSpellForSpec(uint32 spellId, StatArchetype arch, uint8 playerClass, StatEval& eval)
+    {
+        SpellInfo const* sp = sSpellMgr->GetSpellInfo(spellId);
+        if (!sp)
+            return;
+
+        for (uint8 e = 0; e < MAX_SPELL_EFFECTS; ++e)
+        {
+            switch (sp->Effects[e].ApplyAuraName)
+            {
+                case SPELL_AURA_MOD_DAMAGE_DONE:         AccumulateStatScore(arch, playerClass, ITEM_MOD_SPELL_POWER, eval); break;
+                case SPELL_AURA_MOD_HEALING_DONE:        AccumulateStatScore(arch, playerClass, ITEM_MOD_SPELL_HEALING_DONE, eval); break;
+                case SPELL_AURA_MOD_ATTACK_POWER:        AccumulateStatScore(arch, playerClass, ITEM_MOD_ATTACK_POWER, eval); break;
+                case SPELL_AURA_MOD_RANGED_ATTACK_POWER: AccumulateStatScore(arch, playerClass, ITEM_MOD_RANGED_ATTACK_POWER, eval); break;
+                case SPELL_AURA_MOD_POWER_REGEN:         AccumulateStatScore(arch, playerClass, ITEM_MOD_MANA_REGENERATION, eval); break;
+                case SPELL_AURA_MOD_SHIELD_BLOCKVALUE:   AccumulateStatScore(arch, playerClass, ITEM_MOD_BLOCK_VALUE, eval); break;
+                case SPELL_AURA_MOD_SPELL_HIT_CHANCE:    AccumulateStatScore(arch, playerClass, ITEM_MOD_HIT_SPELL_RATING, eval); break;
+                case SPELL_AURA_MOD_SPELL_CRIT_CHANCE:   AccumulateStatScore(arch, playerClass, ITEM_MOD_CRIT_SPELL_RATING, eval); break;
+                case SPELL_AURA_MOD_HIT_CHANCE:          AccumulateStatScore(arch, playerClass, ITEM_MOD_HIT_MELEE_RATING, eval); break;
+                case SPELL_AURA_MOD_CRIT_PCT:            AccumulateStatScore(arch, playerClass, ITEM_MOD_CRIT_MELEE_RATING, eval); break;
+                case SPELL_AURA_MOD_DODGE_PERCENT:       AccumulateStatScore(arch, playerClass, ITEM_MOD_DODGE_RATING, eval); break;
+                case SPELL_AURA_MOD_PARRY_PERCENT:       AccumulateStatScore(arch, playerClass, ITEM_MOD_PARRY_RATING, eval); break;
+                case SPELL_AURA_MOD_BLOCK_PERCENT:       AccumulateStatScore(arch, playerClass, ITEM_MOD_BLOCK_RATING, eval); break;
+
+                case SPELL_AURA_MOD_STAT:
+                {
+                    switch (sp->Effects[e].MiscValue)
+                    {
+                        case STAT_STRENGTH:  AccumulateStatScore(arch, playerClass, ITEM_MOD_STRENGTH, eval); break;
+                        case STAT_AGILITY:   AccumulateStatScore(arch, playerClass, ITEM_MOD_AGILITY, eval); break;
+                        case STAT_STAMINA:   AccumulateStatScore(arch, playerClass, ITEM_MOD_STAMINA, eval); break;
+                        case STAT_INTELLECT: AccumulateStatScore(arch, playerClass, ITEM_MOD_INTELLECT, eval); break;
+                        case STAT_SPIRIT:    AccumulateStatScore(arch, playerClass, ITEM_MOD_SPIRIT, eval); break;
+                        default: break;
+                    }
+                    break;
+                }
+
+                case SPELL_AURA_MOD_RATING:
+                {
+                    uint32 mask = static_cast<uint32>(sp->Effects[e].MiscValue);
+                    if (mask & (1u << CR_DEFENSE_SKILL))    AccumulateStatScore(arch, playerClass, ITEM_MOD_DEFENSE_SKILL_RATING, eval);
+                    if (mask & (1u << CR_DODGE))            AccumulateStatScore(arch, playerClass, ITEM_MOD_DODGE_RATING, eval);
+                    if (mask & (1u << CR_PARRY))            AccumulateStatScore(arch, playerClass, ITEM_MOD_PARRY_RATING, eval);
+                    if (mask & (1u << CR_BLOCK))            AccumulateStatScore(arch, playerClass, ITEM_MOD_BLOCK_RATING, eval);
+                    if (mask & (1u << CR_HIT_MELEE))        AccumulateStatScore(arch, playerClass, ITEM_MOD_HIT_MELEE_RATING, eval);
+                    if (mask & (1u << CR_HIT_RANGED))       AccumulateStatScore(arch, playerClass, ITEM_MOD_HIT_RANGED_RATING, eval);
+                    if (mask & (1u << CR_HIT_SPELL))        AccumulateStatScore(arch, playerClass, ITEM_MOD_HIT_SPELL_RATING, eval);
+                    if (mask & (1u << CR_CRIT_MELEE))       AccumulateStatScore(arch, playerClass, ITEM_MOD_CRIT_MELEE_RATING, eval);
+                    if (mask & (1u << CR_CRIT_RANGED))      AccumulateStatScore(arch, playerClass, ITEM_MOD_CRIT_RANGED_RATING, eval);
+                    if (mask & (1u << CR_CRIT_SPELL))       AccumulateStatScore(arch, playerClass, ITEM_MOD_CRIT_SPELL_RATING, eval);
+                    if (mask & (1u << CR_HASTE_MELEE))      AccumulateStatScore(arch, playerClass, ITEM_MOD_HASTE_MELEE_RATING, eval);
+                    if (mask & (1u << CR_HASTE_RANGED))     AccumulateStatScore(arch, playerClass, ITEM_MOD_HASTE_RANGED_RATING, eval);
+                    if (mask & (1u << CR_HASTE_SPELL))      AccumulateStatScore(arch, playerClass, ITEM_MOD_HASTE_SPELL_RATING, eval);
+                    if (mask & (1u << CR_EXPERTISE))        AccumulateStatScore(arch, playerClass, ITEM_MOD_EXPERTISE_RATING, eval);
+                    if (mask & (1u << CR_ARMOR_PENETRATION)) AccumulateStatScore(arch, playerClass, ITEM_MOD_ARMOR_PENETRATION_RATING, eval);
+                    break;
+                }
+
+                default:
+                    break;
+            }
+        }
+    }
+
+    StatEval EvaluateItemTemplateForSpec(ItemTemplate const* proto, StatArchetype arch, uint8 playerClass)
+    {
+        StatEval eval;
+        if (!proto)
+            return eval;
+
+        uint32 statCount = std::min<uint32>(proto->StatsCount, MAX_ITEM_PROTO_STATS);
+        for (uint32 i = 0; i < statCount; ++i)
+        {
+            if (proto->ItemStat[i].ItemStatValue > 0)
+                AccumulateStatScore(arch, playerClass, proto->ItemStat[i].ItemStatType, eval);
+        }
+
+        for (auto const& spellData : proto->Spells)
+        {
+            if (spellData.SpellId > 0 &&
+                (spellData.SpellTrigger == ITEM_SPELLTRIGGER_ON_EQUIP || spellData.SpellTrigger == ITEM_SPELLTRIGGER_ON_USE))
+            {
+                EvaluateSpellForSpec(static_cast<uint32>(spellData.SpellId), arch, playerClass, eval);
+            }
+        }
+
+        return eval;
+    }
+
+    void EvaluateEnchantmentForSpec(uint32 enchId, StatArchetype arch, uint8 playerClass, StatEval& eval)
+    {
+        if (enchId == 0)
+            return;
+
+        SpellItemEnchantmentEntry const* ench = sSpellItemEnchantmentStore.LookupEntry(enchId);
+        if (!ench)
+            return;
+
+        for (uint8 i = 0; i < MAX_SPELL_ITEM_ENCHANTMENT_EFFECTS; ++i)
+        {
+            if (ench->type[i] == ITEM_ENCHANTMENT_TYPE_STAT)
+                AccumulateStatScore(arch, playerClass, ench->spellid[i], eval);
+            else if (ench->type[i] == ITEM_ENCHANTMENT_TYPE_EQUIP_SPELL)
+                EvaluateSpellForSpec(ench->spellid[i], arch, playerClass, eval);
+        }
+    }
+
+    StatEval EvaluateRandomPropForSpec(int32 randomPropId, StatArchetype arch, uint8 playerClass)
+    {
+        StatEval eval;
+        if (randomPropId > 0)
+        {
+            if (ItemRandomPropertiesEntry const* entry = sItemRandomPropertiesStore.LookupEntry(static_cast<uint32>(randomPropId)))
+            {
+                for (uint32 enchId : entry->Enchantment)
+                    EvaluateEnchantmentForSpec(enchId, arch, playerClass, eval);
+            }
+        }
+        else if (randomPropId < 0)
+        {
+            uint32 suffixId = static_cast<uint32>(-static_cast<int64>(randomPropId));
+            if (ItemRandomSuffixEntry const* entry = sItemRandomSuffixStore.LookupEntry(suffixId))
+            {
+                for (uint32 enchId : entry->Enchantment)
+                    EvaluateEnchantmentForSpec(enchId, arch, playerClass, eval);
+            }
+        }
+        return eval;
+    }
+
+    // Rolls a valid Blizzard RandomProperty/Suffix for itemId, re-rolling up to 40 times to match player's spec.
+    int32 RollSpecMatchedRandomProperty(uint32 itemId, Player* player, bool preferSpecStats)
+    {
+        ItemTemplate const* proto = sObjectMgr->GetItemTemplate(itemId);
+        if (!proto || (proto->RandomProperty == 0 && proto->RandomSuffix == 0))
+            return 0;
+
+        if (!preferSpecStats || !player)
+            return Item::GenerateItemRandomPropertyId(itemId);
+
+        StatArchetype arch = DetectPlayerArchetype(player);
+        uint8 playerClass  = player->getClass();
+
+        int32 bestProp  = 0;
+        int32 bestTier  = -1;
+        int32 bestScore = -10000;
+
+        for (uint32 attempt = 0; attempt < 40; ++attempt)
+        {
+            int32 prop = Item::GenerateItemRandomPropertyId(itemId);
+            if (prop == 0)
+                continue;
+
+            StatEval ev = EvaluateRandomPropForSpec(prop, arch, playerClass);
+            int32 tier = (!ev.HasBadStat && ev.HasGoodStat) ? 2 : (!ev.HasBadStat ? 1 : 0);
+
+            if (tier > bestTier || (tier == bestTier && ev.Score > bestScore))
+            {
+                bestTier  = tier;
+                bestScore = ev.Score;
+                bestProp  = prop;
+
+                // Stop early on a strong, clean spec match (e.g. Int+Spi, Str+Stam+Crit, Def+Dodge)
+                if (bestTier == 2 && bestScore >= 4)
+                    break;
+            }
+        }
+
+        return bestProp != 0 ? bestProp : Item::GenerateItemRandomPropertyId(itemId);
+    }
 
     void GetMapEnv(Map const* map, bool& isDungeon, bool& isRaid, bool& isBattleground)
     {
@@ -630,6 +1191,7 @@ namespace GlobalScalingLoot
         QuestMaxIlvl                = sConfigMgr->GetOption<uint32>("GlobalScalingLoot.Quest.MaxIlvl", 200);
         QuestAllowQualityFallback   = sConfigMgr->GetOption<bool>("GlobalScalingLoot.Quest.AllowQualityFallback", false);
         QuestRespectFactionAndClass = sConfigMgr->GetOption<bool>("GlobalScalingLoot.Quest.RespectFactionAndClass", true);
+        QuestPreferSpecStats        = sConfigMgr->GetOption<bool>("GlobalScalingLoot.Quest.PreferSpecStats", true);
         QuestSendMailIfBagFull      = sConfigMgr->GetOption<bool>("GlobalScalingLoot.Quest.SendMailIfBagFull", true);
         QuestExcludeRepeatable      = sConfigMgr->GetOption<uint32>("GlobalScalingLoot.Quest.ExcludeRepeatable", 1);
         QuestExcludedQuests         = ParseUInt32Set(sConfigMgr->GetOption<std::string>("GlobalScalingLoot.Quest.ExcludedQuests", ""));
@@ -1061,15 +1623,16 @@ namespace GlobalScalingLoot
     }
 
     // Finds the closest matching equipment (same Class, SubClass, normalized Slot, Quality)
-    // at or below the player's level / ilvl cap for scaled quest rewards.
+    // at or below the player's level / ilvl cap for scaled quest rewards, prioritizing spec-appropriate stats.
     uint32 FindMatchingQuestItem(
         ItemTemplate const* origProto,
-        Player const* player,
+        Player* player,
         uint8 poolMode,
         uint32 targetLevel,
         uint32 configMaxIlvl,
         bool allowQualityFallback,
         bool respectFactionClass,
+        bool preferSpecStats,
         std::set<uint32> const& excludedItems)
     {
         if (!origProto || !ArePoolsBuilt.load(std::memory_order_acquire) || poolMode == POOL_DISABLED)
@@ -1088,8 +1651,12 @@ namespace GlobalScalingLoot
         uint32 curveCap = ComputeWorldDropIlvlCap(targetLevel);
         uint32 effectiveMaxIlvl = (configMaxIlvl > 0) ? std::min(curveCap, configMaxIlvl) : curveCap;
 
+        StatArchetype arch = (preferSpecStats && player) ? DetectPlayerArchetype(player) : ARCH_MELEE_STR;
+        uint8 playerClass  = player ? player->getClass() : 0;
+
         std::vector<uint32> bestTierIds;
-        uint32 bestIlvl = 0;
+        int32  bestMatchTier = -1;
+        uint32 bestIlvl      = 0;
 
         auto searchQuality = [&](uint8 q) -> bool
         {
@@ -1097,7 +1664,8 @@ namespace GlobalScalingLoot
                 return false;
 
             bestTierIds.clear();
-            bestIlvl = 0;
+            bestMatchTier = -1;
+            bestIlvl      = 0;
 
             std::shared_lock<std::shared_mutex> poolLock(PoolRWLock);
             for (uint8 pIdx : indices)
@@ -1113,20 +1681,40 @@ namespace GlobalScalingLoot
                     if (e.ItemLevel > effectiveMaxIlvl || e.ItemLevel <= origProto->ItemLevel)
                         continue;
 
+                    ItemTemplate const* candProto = (respectFactionClass || preferSpecStats)
+                        ? sObjectMgr->GetItemTemplate(e.ItemId)
+                        : nullptr;
+
                     if (respectFactionClass)
                     {
-                        ItemTemplate const* candProto = sObjectMgr->GetItemTemplate(e.ItemId);
                         if (!candProto || !IsUsableByPlayerFactionAndClass(candProto, player))
                             continue;
                     }
 
-                    if (e.ItemLevel > bestIlvl)
+                    // Match tiers when PreferSpecStats is active:
+                    //   2 = Spec-matched fixed stats OR random-enchantable item without off-spec fixed stats
+                    //   1 = Neutral (e.g. pure Stamina or statless grey/white gear)
+                    //   0 = Off-spec fixed stats (fallback only if no Tier 1/2 candidate exists)
+                    int32 matchTier = 2;
+                    if (preferSpecStats && candProto && player)
                     {
-                        bestIlvl = e.ItemLevel;
+                        StatEval ev = EvaluateItemTemplateForSpec(candProto, arch, playerClass);
+                        if (ev.HasBadStat)
+                            matchTier = 0;
+                        else if (ev.HasGoodStat || e.HasRandomEnchant)
+                            matchTier = 2;
+                        else
+                            matchTier = 1;
+                    }
+
+                    if (matchTier > bestMatchTier || (matchTier == bestMatchTier && e.ItemLevel > bestIlvl))
+                    {
+                        bestMatchTier = matchTier;
+                        bestIlvl      = e.ItemLevel;
                         bestTierIds.clear();
                         bestTierIds.push_back(e.ItemId);
                     }
-                    else if (e.ItemLevel == bestIlvl)
+                    else if (matchTier == bestMatchTier && e.ItemLevel == bestIlvl)
                     {
                         bestTierIds.push_back(e.ItemId);
                     }
@@ -1944,12 +2532,12 @@ namespace GlobalScalingLoot
         }
     }
 
-    void GrantScaledQuestItem(Player* player, uint32 itemId, bool sendMailIfFull)
+    void GrantScaledQuestItem(Player* player, uint32 itemId, bool sendMailIfFull, bool preferSpecStats)
     {
         if (!player || itemId == 0)
             return;
 
-        int32 randomProp = Item::GenerateItemRandomPropertyId(itemId);
+        int32 randomProp = RollSpecMatchedRandomProperty(itemId, player, preferSpecStats);
         ItemPosCountVec dest;
         InventoryResult msg = player->CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, itemId, 1u);
         if (msg == EQUIP_ERR_OK)
@@ -2162,7 +2750,7 @@ void GlobalScalingLoot_PlayerScript::OnPlayerCompleteQuest(Player* player, Quest
     bool enable = false, questEnable = false, debugLog = false;
     uint8 poolMode = GlobalScalingLoot::POOL_DISABLED;
     uint32 minPLvl = 1, maxPLvl = 79, minDelta = 3, maxIlvl = 200, exclRepeat = 1;
-    bool matchChoice = true, matchFixed = true, allowFallback = false, respectFC = true, mailFull = true;
+    bool matchChoice = true, matchFixed = true, allowFallback = false, respectFC = true, preferSpec = true, mailFull = true;
     bool allowQual[5] = {};
     std::set<uint32> excludedQuests, excludedItems;
 
@@ -2181,6 +2769,7 @@ void GlobalScalingLoot_PlayerScript::OnPlayerCompleteQuest(Player* player, Quest
         matchFixed     = GlobalScalingLoot::QuestMatchFixedRewards;
         allowFallback  = GlobalScalingLoot::QuestAllowQualityFallback;
         respectFC      = GlobalScalingLoot::QuestRespectFactionAndClass;
+        preferSpec     = GlobalScalingLoot::QuestPreferSpecStats;
         mailFull       = GlobalScalingLoot::QuestSendMailIfBagFull;
         for (int i = 0; i < 5; ++i)
             allowQual[i] = GlobalScalingLoot::QuestAllowQuality[i];
@@ -2247,15 +2836,17 @@ void GlobalScalingLoot_PlayerScript::OnPlayerCompleteQuest(Player* player, Quest
 
         uint32 matchedId = GlobalScalingLoot::FindMatchingQuestItem(
             origProto, player, poolMode, playerLevel, maxIlvl,
-            allowFallback, respectFC, excludedItems);
+            allowFallback, respectFC, preferSpec, excludedItems);
 
         if (matchedId > 0)
         {
-            GlobalScalingLoot::GrantScaledQuestItem(player, matchedId, mailFull);
+            GlobalScalingLoot::GrantScaledQuestItem(player, matchedId, mailFull, preferSpec);
             if (debugLog)
             {
-                LOG_INFO("module", "mod-global-scaling-loot: Quest {} (Lv {}) for {} (Lv {}) matched item {} -> bonus item {}.",
-                    quest->GetQuestId(), questLevel, player->GetName(), playerLevel, origItemId, matchedId);
+                LOG_INFO("module", "mod-global-scaling-loot: Quest {} (Lv {}) for {} (Lv {}, {}) matched item {} -> bonus item {}.",
+                    quest->GetQuestId(), questLevel, player->GetName(), playerLevel,
+                    GlobalScalingLoot::GetArchetypeLabel(GlobalScalingLoot::DetectPlayerArchetype(player)),
+                    origItemId, matchedId);
             }
         }
     }
@@ -2295,7 +2886,7 @@ bool GlobalScalingLoot_CommandScript::HandleInfoCommand(ChatHandler* handler)
 {
     GlobalScalingLoot::EnsureConfigLoaded();
 
-    bool enable, owEnable, qEnable, coEnable, chEnable, embEnable;
+    bool enable, owEnable, qEnable, qSpecStats, coEnable, chEnable, embEnable;
     bool remOW, remDun, remRaid, remOnlyBonus;
     size_t mapOvCnt, coCnt, chCnt, embCnt;
     uint32 qMin, qMax;
@@ -2304,6 +2895,7 @@ bool GlobalScalingLoot_CommandScript::HandleInfoCommand(ChatHandler* handler)
         enable       = GlobalScalingLoot::Enable;
         owEnable     = GlobalScalingLoot::OWEnable;
         qEnable      = GlobalScalingLoot::QuestEnable;
+        qSpecStats   = GlobalScalingLoot::QuestPreferSpecStats;
         qMin         = GlobalScalingLoot::QuestMinPlayerLevel;
         qMax         = GlobalScalingLoot::QuestMaxPlayerLevel;
         coEnable     = GlobalScalingLoot::CreatureOverridesEnable;
@@ -2331,8 +2923,14 @@ bool GlobalScalingLoot_CommandScript::HandleInfoCommand(ChatHandler* handler)
     }
 
     handler->PSendSysMessage("--- Global Scaling Loot Info ---");
-    handler->PSendSysMessage("Status: {} | Overworld: {} | Quests: {} (Lv {}-{}) | MapOverrides: {} | BossEmblems: {} ({} rules)",
-        enable ? "ON" : "OFF", owEnable ? "ON" : "OFF", qEnable ? "ON" : "OFF", qMin, qMax, mapOvCnt, embEnable ? "ON" : "OFF", embCnt);
+    handler->PSendSysMessage("Status: {} | Overworld: {} | Quests: {} (Lv {}-{}, SpecStats: {}) | MapOverrides: {} | BossEmblems: {} ({} rules)",
+        enable ? "ON" : "OFF", owEnable ? "ON" : "OFF", qEnable ? "ON" : "OFF", qMin, qMax, qSpecStats ? "ON" : "OFF",
+        mapOvCnt, embEnable ? "ON" : "OFF", embCnt);
+    if (Player* self = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr)
+    {
+        handler->PSendSysMessage("Your detected Quest Spec: {}",
+            GlobalScalingLoot::GetArchetypeLabel(GlobalScalingLoot::DetectPlayerArchetype(self)));
+    }
     handler->PSendSysMessage("RemoveNativeEquipment -> OW: {} | Dun: {} | Raid: {} | OnlyIfBonusDropped: {}",
         remOW ? "ON" : "OFF", remDun ? "ON" : "OFF", remRaid ? "ON" : "OFF", remOnlyBonus ? "YES" : "NO");
     handler->PSendSysMessage("Overrides -> Creatures: {} ({} entries) | Chests: {} ({} entries)",
