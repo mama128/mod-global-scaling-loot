@@ -1,6 +1,6 @@
 # mod-global-scaling-loot (AzerothCore 3.3.5a)
 
-![mod-global-scaling-loot](https://raw.githubusercontent.com/mama128/mod-global-scaling/main/Banner.png)
+![mod-global-scaling-loot](https://raw.githubusercontent.com/mama128/mod-global-scaling/main/banner.png)
 
 **Standalone companion module for [`mod-global-scaling`](https://github.com/mama128/mod-global-scaling) (AzerothCore 3.3.5a).**
 
