@@ -11,6 +11,9 @@
 > **Want to scale enemy levels, stats, quest XP, and loot money across Vanilla, TBC, and WotLK?** Check out **[mod-global-scaling](https://github.com/mama128/mod-global-scaling)**.
 >
 > **Want to customize boss encounters beyond levels and stats, such as CC immunity for Vanilla bosses?** Check out **[mod-epic-bosses](https://github.com/mama128/mod-epic-bosses)**.
+> 
+> **Want to rebalance classes, spells, talents, glyphs, procs, SP/AP coefficients, and pets live via `.ini` files (with an optional tooltip addon)?** Check out **[mod-class-balancing](https://github.com/mama128/mod-class-balancing)**.
+
 
 > 📋 **Recent Changes:** See [CHANGELOG.md](CHANGELOG.md) for the full version history.
 
