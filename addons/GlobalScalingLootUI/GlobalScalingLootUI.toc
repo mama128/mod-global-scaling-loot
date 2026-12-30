@@ -1,0 +1,9 @@
+## Interface: 30300
+## Title: Global Scaling Loot UI
+## Notes: Companion UI for mod-global-scaling-loot: Timed Instance HUD (Gold/Silver/Bronze), 1-click persistent LootSpec selector, live instance loot rules, clickable loot toasts, session history, creature tooltip info, and GM tools.
+## Author: mama128
+## Version: 2.0.0
+## SavedVariables: GlobalScalingLootUIDB
+## SavedVariablesPerCharacter: GlobalScalingLootUICharDB
+
+GlobalScalingLootUI.lua

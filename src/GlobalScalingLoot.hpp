@@ -26,6 +26,7 @@ public:
     void OnBeforeConfigLoad(bool reload) override;
     void OnAfterConfigLoad(bool reload) override;
     void OnStartup() override;
+    void OnUpdate(uint32 diff) override;
 };
 
 class GlobalScalingLoot_CreatureScript : public AllCreatureScript
@@ -49,6 +50,8 @@ class GlobalScalingLoot_PlayerScript : public PlayerScript
 public:
     GlobalScalingLoot_PlayerScript();
 
+    void OnPlayerMapChanged(Player* player) override;
+    void OnPlayerKilledByCreature(Creature* killer, Player* killed) override;
     void OnPlayerCreatureKillCredit(Player* player, Creature* killed) override;
     void OnPlayerBeforeFillQuestLootItem(Player* player, LootItem& item) override;
     void OnPlayerBeforeSendLoot(Player* player, ObjectGuid lootGuid, Loot* loot) override;
@@ -67,6 +70,8 @@ public:
     static bool HandleInfoCommand(ChatHandler* handler);
     static bool HandleStatusCommand(ChatHandler* handler);
     static bool HandleLootSpecCommand(ChatHandler* handler, Optional<std::string> specArg);
+    static bool HandleTimerCommand(ChatHandler* handler, Optional<std::string> actionArg);
+    static bool HandleSyncCommand(ChatHandler* handler);
     static bool HandleTestCommand(ChatHandler* handler, uint32 level, Optional<std::string> poolArg, Optional<std::string> qualityArg);
     static bool HandleRebuildCommand(ChatHandler* handler);
 };

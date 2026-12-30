@@ -2,6 +2,27 @@
 
 All notable changes to `mod-global-scaling-loot` are documented in this file.
 
+## [v2.0.0] - 2026-12-30
+
+### Added
+- **Optional Timed Instance Runs (`GlobalScalingLoot.Timer.*`, Disabled by Default):**
+  - **All 3 Start Modes (`Timer.StartMode`):** `0` = Manual (`.gsloot timer start`), `1` = Auto-start on first player/bot combat in a fresh instance (ignores NPC-vs-NPC combat), `2` = Auto-start on instance entry (`OnPlayerMapChanged`).
+  - **All 3 Completion Validation Methods (Combinable):** Auto-detected unique boss counts per Dungeon/Raid map built in RAM at startup (`AutoBossPercent`), optional global/per-map trash kill quotas (`MinTrashKillsDungeon` / `MinTrashKillsRaid`), and full per-map overrides (`Timer.MapOverrides`: `"MapId Difficulty GoldMin SilverMin BronzeMin MinBosses FinalBossEntry MinTrashKills"`).
+  - **Gold / Silver / Bronze Medal System & Difficulty Scaling:** Independent default times per difficulty (`Dungeon.Normal`, `Dungeon.Heroic`, `Raid.Normal`, `Raid.Heroic`), global `Timer.TimeMultiplier`, and optional read-only scaling link to `mod_global_scaling.conf` (`GlobalScalingMultKey` + `GlobalScalingMultWeight`). Entries in `Timer.MapOverrides` completely override default times and ignore multipliers.
+  - **All 3 Visual Tracking Methods (Independently Toggleable):** Chat milestone announcements (`AnnounceChat`), optional in-game countdown buff icon (`ShowBuffIcon` + `BuffSpellId`, auto-restored on resurrection), and silent `CHAT_MSG_ADDON` sync (`AddonSync`, prefix `GSL`) strictly for subscribed human players (zero packets sent to Playerbots).
+  - **Playerbot-Safe Death Penalties & Spec-Aware Medal Rewards:** Optional `DeathPenaltySeconds` with `IgnoreBotDeaths = 1`, `RewardBots = 0/1`, per-medal bonus emblems (`BossEmblems.List` or `FallbackEmblemItemId`), and bonus gear rolls (`Gold.GuaranteeEpic = 1`, `UsePersonalLoot = 1`) that fully honor each player's active spec or `.gsloot lootspec` override (e.g., Tank farming Healer gear).
+- **Companion WoW 3.3.5a Lua Client Addon (`addons/GlobalScalingLootUI/`):**
+  - Movable **Timed Instance Run HUD** with smooth Gold/Silver/Bronze countdown bar, boss/trash progress, death counter, end-of-run medal summary, and direct Start/Stop/Status buttons.
+  - **1-Click Character-Persistent `LootSpec` Selector** (Minimap right-click menu + `/gsl` Overview tab) saved in `GlobalScalingLootUICharDB` and auto-restored on login and Dual Spec switches.
+  - **Live Zone / Instance Rules Panel & Entry Banner** showing active loot mode, effective `iLvl` range (including `MapOverrides`), Epic status, and configured Boss Emblem icon/name.
+  - **Clickable Bonus Loot Toasts & Session Loot Log** for Personal Loot, Scaled Quest rewards, and Timed Run rewards (tooltip hover, `Shift+Click` chat link, `Right-Click` dismiss, 40-item history).
+  - **Creature Tooltip Integration, Blizzard `Interface → AddOns` Options Panel, & GM Tools Tab** (`.gsloot status`, `.gsloot info`, `.gsloot test`, `.gsloot rebuild`, and `/gsl demo` preview mode).
+- **New Commands:** Added `.gsloot timer [start|stop|status]` and `.gsloot sync` (plus client slash commands `/gsl` and `/gsloot`).
+
+### Changed
+- **Enhanced `.gsloot info`:** Now displays active `TimedRuns` status, `StartMode`, `TimeMultiplier`, and `Timer.MapOverrides` rule count.
+- **Live `LootSpec` Sync:** `.gsloot lootspec` immediately pushes updated spec info to subscribed `GlobalScalingLootUI` clients.
+
 ## [v1.1.0] - 2026-12-26
 
 ### Added

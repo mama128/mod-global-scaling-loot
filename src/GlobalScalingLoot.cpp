@@ -21,11 +21,17 @@
 #include "Log.h"
 #include "Random.h"
 #include "WorldSession.h"
+#include "MapMgr.h"
+#include "Opcodes.h"
+#include "SpellAuras.h"
+#include "WorldPacket.h"
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <functional>
+#include <iomanip>
 #include <list>
 #include <map>
 #include <mutex>
@@ -431,7 +437,35 @@ namespace
         return true;
     }
 
+    bool IsLikelyBotPlayer(Player const* player)
+    {
+        if (!player)
+            return true;
+        WorldSession* session = const_cast<WorldSession*>(player->GetSession());
+        if (!session)
+            return true;
+        std::string const& addr = session->GetRemoteAddress();
+        if (addr.empty() || addr == "0.0.0.0" || addr == "<none>" || addr == "none")
+            return true;
+        return false;
+    }
+
+    std::string FormatTimerDuration(uint32 totalSeconds)
+    {
+        uint32 hours   = totalSeconds / 3600u;
+        uint32 minutes = (totalSeconds % 3600u) / 60u;
+        uint32 seconds = totalSeconds % 60u;
+
+        std::ostringstream oss;
+        if (hours > 0)
+            oss << hours << ':' << std::setw(2) << std::setfill('0') << minutes << ':' << std::setw(2) << std::setfill('0') << seconds;
+        else
+            oss << std::setw(2) << std::setfill('0') << minutes << ':' << std::setw(2) << std::setfill('0') << seconds;
+        return oss.str();
+    }
+
     char const* GetQualityLabel(uint32 quality)
+
     {
         switch (quality)
         {
@@ -571,6 +605,68 @@ namespace GlobalScalingLoot
         uint32 DonorEntry = 0;
         uint32 MinLevel = 1;
         float  ChancePct = 100.0f;
+    };
+
+    constexpr char const* ADDON_PREFIX = "GSL";
+
+    enum TimerStartMode : uint8
+    {
+        TIMER_START_MANUAL       = 0,
+        TIMER_START_FIRST_COMBAT = 1,
+        TIMER_START_ON_ENTER     = 2
+    };
+
+    enum TimerMedal : uint8
+    {
+        MEDAL_NONE   = 0,
+        MEDAL_BRONZE = 1,
+        MEDAL_SILVER = 2,
+        MEDAL_GOLD   = 3
+    };
+
+    struct TimerDiffTimes
+    {
+        uint32 GoldMin   = 0;
+        uint32 SilverMin = 0;
+        uint32 BronzeMin = 0;
+    };
+
+    struct TimerMapOverrideRule
+    {
+        uint32 MapId          = 0;
+        int32  Difficulty     = -1;
+        uint32 GoldMin        = 0;
+        uint32 SilverMin      = 0;
+        uint32 BronzeMin      = 0;
+        uint32 MinBosses      = 0;
+        uint32 FinalBossEntry = 0;
+        uint32 MinTrashKills  = 0;
+    };
+
+    struct InstanceTimerState
+    {
+        uint32 InstanceId = 0;
+        uint32 MapId      = 0;
+        uint32 Difficulty = 0;
+        bool   IsRaid     = false;
+        std::chrono::steady_clock::time_point StartTime;
+        uint32 GoldSec        = 0;
+        uint32 SilverSec      = 0;
+        uint32 BronzeSec      = 0;
+        uint32 RequiredBosses = 1;
+        uint32 FinalBossEntry = 0;
+        bool   FinalBossKilled = false;
+        uint32 RequiredTrash  = 0;
+        uint32 TrashKilled    = 0;
+        uint32 Deaths         = 0;
+        uint32 PenaltySec     = 0;
+        uint32 HighestBossLevel = 0;
+        uint8  LastAnnouncedTier = MEDAL_GOLD;
+        bool   Warned5Min     = false;
+        bool   Warned1Min     = false;
+        uint32 SecondsSinceAddonSync = 0;
+        std::unordered_set<uint32> KilledBossEntries;
+        std::unordered_set<uint64> DeadPlayerGuids;
     };
 
     struct LootRefRow
@@ -715,8 +811,41 @@ namespace GlobalScalingLoot
     bool  ChestEquipmentOnly = false;
     std::unordered_map<uint32, std::vector<ChestOverrideRule>> ChestOverrides;
 
-    // In-memory item pools: Pools[IDX_OVERWORLD/DUNGEON/RAID][Quality 0..4]
+    // 6. Optional Timed Instance Runs & Addon Sync Config
+    bool   TimerEnable = false;
+    uint8  TimerStartModeCfg = TIMER_START_FIRST_COMBAT;
+    bool   TimerAffectDungeons = true;
+    bool   TimerAffectRaids = true;
+    bool   TimerRequireScaledInstance = true;
+    float  TimerTimeMultiplier = 1.0f;
+    std::string TimerGlobalScalingMultKey;
+    float  TimerGlobalScalingMultWeight = 0.5f;
+    bool   TimerAnnounceChat = true;
+    bool   TimerShowBuffIcon = false;
+    uint32 TimerBuffSpellId = 0;
+    bool   TimerAddonSync = true;
+    uint32 TimerAutoBossPercent = 100;
+    uint32 TimerMinTrashKillsDungeon = 0;
+    uint32 TimerMinTrashKillsRaid = 0;
+    uint32 TimerDeathPenaltySeconds = 0;
+    bool   TimerIgnoreBotDeaths = true;
+    TimerDiffTimes TimerDungeonNormal = { 20, 30, 40 };
+    TimerDiffTimes TimerDungeonHeroic = { 25, 35, 45 };
+    TimerDiffTimes TimerRaidNormal    = { 45, 65, 90 };
+    TimerDiffTimes TimerRaidHeroic    = { 55, 80, 110 };
+    uint32 TimerFallbackEmblemItemId  = 47241;
+    uint32 TimerRewardEmblems[4]      = { 0, 1, 2, 3 };
+    uint32 TimerRewardGearRolls[4]    = { 0, 0, 1, 2 };
+    bool   TimerGoldGuaranteeEpic     = true;
+    bool   TimerRewardUsePersonalLoot = true;
+    bool   TimerRewardBots            = false;
+    bool   TimerRewardSendMailIfFull  = true;
+    std::set<uint32> TimerExcludedMaps;
+    std::vector<TimerMapOverrideRule> TimerMapOverrides;
+
+    // In-memory item pools & auto-detected boss counts (protected by PoolRWLock)
     std::vector<PoolItemEntry> Pools[IDX_COUNT][5];
+    std::unordered_map<uint32, uint32> AutoMapBossCounts;
 
     // Runtime state (protected strictly by RuntimeMutex)
     std::unordered_set<uint64> ScheduledCreatures;
@@ -725,6 +854,10 @@ namespace GlobalScalingLoot
     std::unordered_map<uint64, std::vector<uint32>> PendingQuestRewardItems;
     std::unordered_map<uint64, PendingPersonalLootData> PendingPersonalLoot;
     std::unordered_map<uint64, LootSpecOverride> PlayerLootSpecOverrides;
+    std::unordered_map<uint32, InstanceTimerState> ActiveInstanceTimers;
+    std::unordered_set<uint32> CompletedInstanceTimers;
+    std::unordered_set<uint64> AddonSubscribers;
+    uint32 TimerUpdateAccumMs = 0; // Main world thread only
 
     char const* GetArchetypeLabel(StatArchetype arch)
     {
@@ -766,6 +899,50 @@ namespace GlobalScalingLoot
             case PLOOT_ON_CLICK: return "On Corpse Click";
             default:             return "OFF";
         }
+    }
+
+    char const* GetTimerStartModeLabel(uint8 mode)
+    {
+        switch (mode)
+        {
+            case TIMER_START_MANUAL:       return "Manual";
+            case TIMER_START_FIRST_COMBAT: return "First Combat";
+            case TIMER_START_ON_ENTER:     return "On Enter";
+            default:                       return "Manual";
+        }
+    }
+
+    char const* GetMedalLabel(uint8 medal)
+    {
+        switch (medal)
+        {
+            case MEDAL_GOLD:   return "Gold";
+            case MEDAL_SILVER: return "Silver";
+            case MEDAL_BRONZE: return "Bronze";
+            default:           return "None";
+        }
+    }
+
+    std::vector<TimerMapOverrideRule> ParseTimerMapOverrides(std::string const& str)
+    {
+        std::vector<TimerMapOverrideRule> res;
+        std::stringstream ss(str);
+        std::string entry;
+        while (std::getline(ss, entry, ','))
+        {
+            std::stringstream ss2(entry);
+            TimerMapOverrideRule r;
+            if (ss2 >> r.MapId >> r.Difficulty >> r.GoldMin >> r.SilverMin >> r.BronzeMin)
+            {
+                if (r.MapId == 0)
+                    continue;
+                if (ss2 >> r.MinBosses)
+                    if (ss2 >> r.FinalBossEntry)
+                        ss2 >> r.MinTrashKills;
+                res.push_back(r);
+            }
+        }
+        return res;
     }
 
     // Detects the player's active role/stat archetype from their active talent tree, presence, or form.
@@ -1609,7 +1786,62 @@ namespace GlobalScalingLoot
         ChestEquipmentOnly            = sConfigMgr->GetOption<bool>("GlobalScalingLoot.ChestOverrides.EquipmentOnly", false);
         ChestOverrides                = ParseChestOverrides(sConfigMgr->GetOption<std::string>("GlobalScalingLoot.ChestOverrides.List", ""));
 
+        // 6. Optional Timed Instance Runs & Addon Sync
+        TimerEnable                  = sConfigMgr->GetOption<bool>("GlobalScalingLoot.Timer.Enable", false);
+        TimerStartModeCfg            = static_cast<uint8>(std::min<uint32>(sConfigMgr->GetOption<uint32>("GlobalScalingLoot.Timer.StartMode", 1), 2u));
+        TimerAffectDungeons          = sConfigMgr->GetOption<bool>("GlobalScalingLoot.Timer.AffectDungeons", true);
+        TimerAffectRaids             = sConfigMgr->GetOption<bool>("GlobalScalingLoot.Timer.AffectRaids", true);
+        TimerRequireScaledInstance   = sConfigMgr->GetOption<bool>("GlobalScalingLoot.Timer.RequireScaledInstance", true);
+        TimerExcludedMaps            = ParseUInt32Set(sConfigMgr->GetOption<std::string>("GlobalScalingLoot.Timer.ExcludedMaps", ""));
+        TimerTimeMultiplier          = std::clamp(sConfigMgr->GetOption<float>("GlobalScalingLoot.Timer.TimeMultiplier", 1.0f), 0.1f, 20.0f);
+        TimerGlobalScalingMultKey    = sConfigMgr->GetOption<std::string>("GlobalScalingLoot.Timer.GlobalScalingMultKey", "");
+        TimerGlobalScalingMultWeight = std::clamp(sConfigMgr->GetOption<float>("GlobalScalingLoot.Timer.GlobalScalingMultWeight", 0.5f), 0.0f, 5.0f);
+        TimerAnnounceChat            = sConfigMgr->GetOption<bool>("GlobalScalingLoot.Timer.AnnounceChat", true);
+        TimerShowBuffIcon            = sConfigMgr->GetOption<bool>("GlobalScalingLoot.Timer.ShowBuffIcon", false);
+        TimerBuffSpellId             = sConfigMgr->GetOption<uint32>("GlobalScalingLoot.Timer.BuffSpellId", 0);
+        TimerAddonSync               = sConfigMgr->GetOption<bool>("GlobalScalingLoot.Timer.AddonSync", true);
+        TimerAutoBossPercent         = std::clamp<uint32>(sConfigMgr->GetOption<uint32>("GlobalScalingLoot.Timer.AutoBossPercent", 100), 1u, 100u);
+        TimerMinTrashKillsDungeon    = sConfigMgr->GetOption<uint32>("GlobalScalingLoot.Timer.MinTrashKillsDungeon", 0);
+        TimerMinTrashKillsRaid       = sConfigMgr->GetOption<uint32>("GlobalScalingLoot.Timer.MinTrashKillsRaid", 0);
+        TimerDeathPenaltySeconds     = sConfigMgr->GetOption<uint32>("GlobalScalingLoot.Timer.DeathPenaltySeconds", 0);
+        TimerIgnoreBotDeaths         = sConfigMgr->GetOption<bool>("GlobalScalingLoot.Timer.IgnoreBotDeaths", true);
+
+        auto loadTimerTimes = [](std::string const& prefix, TimerDiffTimes& dst, uint32 g, uint32 s, uint32 b)
+        {
+            dst.GoldMin   = sConfigMgr->GetOption<uint32>(prefix + ".GoldMinutes",   g);
+            dst.SilverMin = sConfigMgr->GetOption<uint32>(prefix + ".SilverMinutes", s);
+            dst.BronzeMin = sConfigMgr->GetOption<uint32>(prefix + ".BronzeMinutes", b);
+        };
+        loadTimerTimes("GlobalScalingLoot.Timer.Dungeon.Normal", TimerDungeonNormal, 20, 30, 40);
+        loadTimerTimes("GlobalScalingLoot.Timer.Dungeon.Heroic", TimerDungeonHeroic, 25, 35, 45);
+        loadTimerTimes("GlobalScalingLoot.Timer.Raid.Normal",    TimerRaidNormal,    45, 65, 90);
+        loadTimerTimes("GlobalScalingLoot.Timer.Raid.Heroic",    TimerRaidHeroic,    55, 80, 110);
+
+        TimerMapOverrides = ParseTimerMapOverrides(sConfigMgr->GetOption<std::string>("GlobalScalingLoot.Timer.MapOverrides", ""));
+
+        uint32 rawFallbackEmblem     = sConfigMgr->GetOption<uint32>("GlobalScalingLoot.Timer.Reward.FallbackEmblemItemId", 47241);
+        TimerFallbackEmblemItemId    = (rawFallbackEmblem > 0) ? ResolveEmblemItemId(rawFallbackEmblem) : 0u;
+        TimerRewardEmblems[MEDAL_GOLD]     = std::min<uint32>(sConfigMgr->GetOption<uint32>("GlobalScalingLoot.Timer.Reward.Gold.Emblems",     3), 100u);
+        TimerRewardGearRolls[MEDAL_GOLD]   = std::min<uint32>(sConfigMgr->GetOption<uint32>("GlobalScalingLoot.Timer.Reward.Gold.GearRolls",   2), 8u);
+        TimerRewardEmblems[MEDAL_SILVER]   = std::min<uint32>(sConfigMgr->GetOption<uint32>("GlobalScalingLoot.Timer.Reward.Silver.Emblems",   2), 100u);
+        TimerRewardGearRolls[MEDAL_SILVER] = std::min<uint32>(sConfigMgr->GetOption<uint32>("GlobalScalingLoot.Timer.Reward.Silver.GearRolls", 1), 8u);
+        TimerRewardEmblems[MEDAL_BRONZE]   = std::min<uint32>(sConfigMgr->GetOption<uint32>("GlobalScalingLoot.Timer.Reward.Bronze.Emblems",   1), 100u);
+        TimerRewardGearRolls[MEDAL_BRONZE] = std::min<uint32>(sConfigMgr->GetOption<uint32>("GlobalScalingLoot.Timer.Reward.Bronze.GearRolls", 0), 8u);
+        TimerGoldGuaranteeEpic       = sConfigMgr->GetOption<bool>("GlobalScalingLoot.Timer.Reward.Gold.GuaranteeEpic", true);
+        TimerRewardUsePersonalLoot   = sConfigMgr->GetOption<bool>("GlobalScalingLoot.Timer.Reward.UsePersonalLoot", true);
+        TimerRewardBots              = sConfigMgr->GetOption<bool>("GlobalScalingLoot.Timer.Reward.RewardBots", false);
+        TimerRewardSendMailIfFull    = sConfigMgr->GetOption<bool>("GlobalScalingLoot.Timer.Reward.SendMailIfBagFull", true);
+
+        bool shouldClearTimers = (!Enable || !TimerEnable);
         IsConfigInit.store(true, std::memory_order_release);
+        lock.unlock();
+
+        if (shouldClearTimers)
+        {
+            std::lock_guard<std::mutex> rtLock(RuntimeMutex);
+            ActiveInstanceTimers.clear();
+            CompletedInstanceTimers.clear();
+        }
     }
 
     void EnsureConfigLoaded()
@@ -1653,6 +1885,7 @@ namespace GlobalScalingLoot
 
         bool allowLeg = false, allowPvP = false, allowRep = false, allowProf = false;
         std::set<uint32> excludedItemsCopy;
+        std::set<uint32> forcedBossesCopy;
         {
             std::shared_lock<std::shared_mutex> cfgLock(ConfigRWLock);
             allowLeg          = AllowLegendaries;
@@ -1660,6 +1893,7 @@ namespace GlobalScalingLoot
             allowRep          = AllowReputationItems;
             allowProf         = AllowProfessionItems;
             excludedItemsCopy = ExcludedItems;
+            forcedBossesCopy  = CompanionForcedBosses;
         }
 
         auto readSignedAbs = [](Field const& field) -> uint32
@@ -1712,7 +1946,36 @@ namespace GlobalScalingLoot
             } while (res->NextRow());
         }
 
+        // Auto-detect unique base boss counts per Dungeon/Raid map for optional Timed Instance Runs
+        std::unordered_map<uint32, uint32> newAutoBossCounts;
+        if (CreatureTemplateContainer const* templates = sObjectMgr->GetCreatureTemplates())
+        {
+            for (auto const& pair : *templates)
+            {
+                CreatureTemplate const& cInfo = pair.second;
+                bool isBossTpl = (cInfo.rank == 3) ||
+                                 ((cInfo.flags_extra & CREATURE_FLAG_EXTRA_DUNGEON_BOSS) != 0) ||
+                                 (forcedBossesCopy.count(cInfo.Entry) > 0);
+                if (!isBossTpl)
+                    continue;
+
+                auto itMaps = creatureSpawnMaps.find(cInfo.Entry);
+                if (itMaps == creatureSpawnMaps.end())
+                    continue;
+
+                for (uint32 mapId : itMaps->second)
+                {
+                    if (mapId == 0 || mapId == 1 || mapId == 530 || mapId == 571)
+                        continue;
+                    if (MapEntry const* mapEntry = sMapStore.LookupEntry(mapId))
+                        if (mapEntry->IsDungeon() || mapEntry->IsRaid() || mapId == 229)
+                            ++newAutoBossCounts[mapId];
+                }
+            }
+        }
+
         // Propagate parent maps to difficulty entries (Heroic / 25-man templates)
+
         if (CreatureTemplateContainer const* templates = sObjectMgr->GetCreatureTemplates())
         {
             for (auto const& pair : *templates)
@@ -1914,6 +2177,7 @@ namespace GlobalScalingLoot
             for (uint8 pIdx = 0; pIdx < IDX_COUNT; ++pIdx)
                 for (uint8 q = 0; q < 5; ++q)
                     Pools[pIdx][q] = std::move(newPools[pIdx][q]);
+            AutoMapBossCounts = std::move(newAutoBossCounts);
 
             for (uint8 q = 0; q < 5; ++q)
             {
@@ -2302,7 +2566,51 @@ namespace GlobalScalingLoot
             GrantCurrencyOrItem(p, itemId, count);
     }
 
-    bool GrantPersonalLootItem(Player* player, uint32 itemId, bool sendMailIfFull, bool preferSpecStats)
+    bool IsAddonSubscriber(Player const* player)
+    {
+        if (!player)
+            return false;
+        std::lock_guard<std::mutex> lock(RuntimeMutex);
+        return AddonSubscribers.count(player->GetGUID().GetRawValue()) > 0;
+    }
+
+    void SendAddonPacket(Player* player, std::string const& payload)
+    {
+        if (!player || !player->IsInWorld() || !player->GetSession() || IsLikelyBotPlayer(player))
+            return;
+
+        std::string fullMsg = std::string(ADDON_PREFIX) + "\t" + payload;
+        WorldPacket data(SMSG_MESSAGECHAT, 32 + fullMsg.size());
+        data << uint8(CHAT_MSG_WHISPER);
+        data << int32(LANG_ADDON);
+        data << player->GetGUID();
+        data << uint32(0);
+        data << player->GetGUID();
+        data << uint32(fullMsg.size() + 1);
+        data << fullMsg;
+        data << uint8(0);
+        player->SendDirectMessage(&data);
+    }
+
+    void SendAddonLootToast(Player* player, char const* sourceTag, uint32 itemId, uint32 count)
+    {
+        if (!player || itemId == 0 || !IsAddonSubscriber(player))
+            return;
+
+        bool syncOn = false;
+        {
+            std::shared_lock<std::shared_mutex> cfgLock(ConfigRWLock);
+            syncOn = Enable && TimerAddonSync;
+        }
+        if (!syncOn)
+            return;
+
+        std::ostringstream oss;
+        oss << "LOOT|" << (sourceTag ? sourceTag : "LOOT") << "|" << itemId << "|" << count;
+        SendAddonPacket(player, oss.str());
+    }
+
+    bool GrantPersonalLootItem(Player* player, uint32 itemId, bool sendMailIfFull, bool preferSpecStats, char const* toastSource = "PERSONAL")
     {
         if (!player || itemId == 0)
             return false;
@@ -2315,6 +2623,7 @@ namespace GlobalScalingLoot
             if (Item* item = player->StoreNewItem(dest, itemId, true, randomProp))
             {
                 player->SendNewItem(item, 1, true, false);
+                SendAddonLootToast(player, toastSource, itemId, 1u);
                 return true;
             }
             return false;
@@ -2336,6 +2645,7 @@ namespace GlobalScalingLoot
 
                 if (WorldSession* session = player->GetSession())
                     ChatHandler(session).PSendSysMessage("Global Scaling Loot: Your bags were full; your personal loot item has been sent by mail.");
+                SendAddonLootToast(player, toastSource, itemId, 1u);
                 return true;
             }
         }
@@ -3318,7 +3628,10 @@ namespace GlobalScalingLoot
         if (msg == EQUIP_ERR_OK)
         {
             if (Item* item = player->StoreNewItem(dest, itemId, true, randomProp))
+            {
                 player->SendNewItem(item, 1, true, false);
+                SendAddonLootToast(player, "QUEST", itemId, 1u);
+            }
             return;
         }
 
@@ -3338,7 +3651,987 @@ namespace GlobalScalingLoot
 
                 if (WorldSession* session = player->GetSession())
                     ChatHandler(session).PSendSysMessage("Global Scaling Loot: Your bags were full; your scaled quest reward has been sent by mail.");
+                SendAddonLootToast(player, "QUEST", itemId, 1u);
             }
+        }
+    }
+
+    //==============================================================================================
+    // 6. Optional Timed Instance Runs & Companion Addon Sync (CHAT_MSG_ADDON)
+    //==============================================================================================
+
+    uint32 ComputeTimerElapsedSec(InstanceTimerState const& st)
+    {
+        auto now = std::chrono::steady_clock::now();
+        int64 realSec = std::chrono::duration_cast<std::chrono::seconds>(now - st.StartTime).count();
+        if (realSec < 0)
+            realSec = 0;
+        return static_cast<uint32>(realSec) + st.PenaltySec;
+    }
+
+    TimerMedal ComputeTimerMedal(uint32 elapsedSec, uint32 goldSec, uint32 silverSec, uint32 bronzeSec)
+    {
+        if (goldSec > 0 && elapsedSec <= goldSec)     return MEDAL_GOLD;
+        if (silverSec > 0 && elapsedSec <= silverSec) return MEDAL_SILVER;
+        if (bronzeSec > 0 && elapsedSec <= bronzeSec) return MEDAL_BRONZE;
+        return MEDAL_NONE;
+    }
+
+    uint32 ComputeTimerTierRemainingSec(uint32 elapsedSec, uint32 goldSec, uint32 silverSec, uint32 bronzeSec)
+    {
+        if (goldSec > 0 && elapsedSec < goldSec)     return goldSec - elapsedSec;
+        if (silverSec > 0 && elapsedSec < silverSec) return silverSec - elapsedSec;
+        if (bronzeSec > 0 && elapsedSec < bronzeSec) return bronzeSec - elapsedSec;
+        return 0;
+    }
+
+    void SyncTimerBuffForPlayer(Player* player, uint32 buffSpellId, uint32 remainingSec)
+    {
+        if (!player || !player->IsInWorld() || !player->IsAlive() || buffSpellId == 0 || remainingSec == 0)
+            return;
+
+        Aura* aura = player->GetAura(buffSpellId);
+        if (!aura)
+            aura = player->AddAura(buffSpellId, player);
+        if (aura)
+        {
+            int32 remMs = static_cast<int32>(std::min<uint32>(remainingSec, 86400u) * 1000u);
+            aura->SetMaxDuration(remMs);
+            aura->SetDuration(remMs);
+        }
+    }
+
+    void ClearTimerBuffForPlayer(Player* player, uint32 buffSpellId)
+    {
+        if (player && player->IsInWorld() && buffSpellId > 0)
+            player->RemoveAurasDueToSpell(buffSpellId);
+    }
+
+    void BroadcastTimerChat(Map* map, std::string const& msg)
+    {
+        if (!map || msg.empty())
+            return;
+
+        for (auto itr = map->GetPlayers().begin(); itr != map->GetPlayers().end(); ++itr)
+        {
+            Player* p = itr->GetSource();
+            if (!p || !p->IsInWorld() || IsLikelyBotPlayer(p) || !p->GetSession())
+                continue;
+            ChatHandler(p->GetSession()).SendSysMessage(msg.c_str());
+        }
+    }
+
+    void SendAddonSpecSync(Player* player)
+    {
+        if (!player || !IsAddonSubscriber(player))
+            return;
+
+        LootSpecOverride ov = GetPlayerLootSpecOverride(player);
+        StatArchetype det   = DetectPlayerArchetype(player);
+        std::ostringstream oss;
+        oss << "SPEC|" << static_cast<uint32>(ov) << "|" << GetLootSpecOverrideLabel(ov) << "|" << GetArchetypeLabel(det);
+        SendAddonPacket(player, oss.str());
+    }
+
+    void SendAddonEnvSync(Player* player)
+    {
+        if (!player || !IsAddonSubscriber(player))
+            return;
+
+        Map const* map = player->FindMap();
+        if (!map)
+            return;
+
+        bool isDun = false, isRaid = false, isBG = false;
+        GetMapEnv(map, isDun, isRaid, isBG);
+        uint32 mapId = map->GetId();
+        uint32 diff  = static_cast<uint32>(map->GetSpawnMode());
+        uint8 envType = isBG ? 3 : (isRaid ? 2 : (isDun ? 1 : 0));
+
+        uint8 pMode = 0;
+        uint32 minIlvl = 0, maxIlvl = 200, embId = 0, embCnt = 0;
+        bool allowEpic = false;
+        {
+            std::shared_lock<std::shared_mutex> cfgLock(ConfigRWLock);
+            pMode = PersonalLootModeCfg;
+            if (!isDun && !isRaid)
+            {
+                minIlvl = OWMinIlvl;
+                maxIlvl = OWMaxIlvl;
+                allowEpic = true;
+            }
+            else
+            {
+                InstanceDiffConfig const& cfg = isRaid
+                    ? ((diff == 0) ? RaidNormal : RaidHeroic)
+                    : ((diff == 0) ? DungeonNormal : DungeonHeroic);
+                minIlvl   = cfg.MinIlvl;
+                maxIlvl   = cfg.MaxIlvl;
+                allowEpic = cfg.AllowEpic;
+
+                for (MapOverrideRule const& mo : MapOverrides)
+                {
+                    if (mo.MapId == mapId && (mo.Difficulty == -1 || mo.Difficulty == static_cast<int32>(diff)))
+                    {
+                        minIlvl = mo.MinIlvl;
+                        maxIlvl = mo.MaxIlvl;
+                        break;
+                    }
+                }
+                if (BossEmblemsEnable)
+                {
+                    for (BossEmblemRule const& er : BossEmblems)
+                    {
+                        if (er.MapId == mapId && (er.Difficulty == -1 || er.Difficulty == static_cast<int32>(diff)))
+                        {
+                            embId  = er.ItemId;
+                            embCnt = er.Count;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        std::ostringstream oss;
+        oss << "ENV|" << mapId << "|" << diff << "|" << static_cast<uint32>(envType) << "|"
+            << static_cast<uint32>(pMode) << "|" << minIlvl << "|" << maxIlvl << "|"
+            << (allowEpic ? 1 : 0) << "|" << embId << "|" << embCnt;
+        SendAddonPacket(player, oss.str());
+    }
+
+    void SendAddonTimerStateToPlayer(Player* player, InstanceTimerState const& st, bool isStart)
+    {
+        if (!player || !IsAddonSubscriber(player))
+            return;
+
+        uint32 elapsed = ComputeTimerElapsedSec(st);
+        uint8 curTier  = static_cast<uint8>(ComputeTimerMedal(elapsed, st.GoldSec, st.SilverSec, st.BronzeSec));
+
+        std::ostringstream oss;
+        if (isStart)
+        {
+            oss << "TIMER|START|" << st.MapId << "|" << elapsed << "|"
+                << st.GoldSec << "|" << st.SilverSec << "|" << st.BronzeSec << "|"
+                << st.KilledBossEntries.size() << "|" << st.RequiredBosses << "|"
+                << st.TrashKilled << "|" << st.RequiredTrash << "|"
+                << st.Deaths << "|" << st.PenaltySec << "|" << static_cast<uint32>(curTier);
+        }
+        else
+        {
+            oss << "TIMER|UPD|" << elapsed << "|"
+                << st.KilledBossEntries.size() << "|" << st.RequiredBosses << "|"
+                << st.TrashKilled << "|" << st.RequiredTrash << "|"
+                << st.Deaths << "|" << st.PenaltySec << "|" << static_cast<uint32>(curTier);
+        }
+        SendAddonPacket(player, oss.str());
+    }
+
+    void BroadcastAddonTimerPacket(Map* map, InstanceTimerState const& st, bool isStart)
+    {
+        if (!map)
+            return;
+
+        bool syncOn = false;
+        {
+            std::shared_lock<std::shared_mutex> cfgLock(ConfigRWLock);
+            syncOn = Enable && TimerAddonSync;
+        }
+        if (!syncOn)
+            return;
+
+        for (auto itr = map->GetPlayers().begin(); itr != map->GetPlayers().end(); ++itr)
+        {
+            if (Player* p = itr->GetSource())
+                if (IsAddonSubscriber(p))
+                    SendAddonTimerStateToPlayer(p, st, isStart);
+        }
+    }
+
+    void RegisterAddonSubscriber(Player* player)
+    {
+        if (!player || IsLikelyBotPlayer(player))
+            return;
+
+        {
+            std::lock_guard<std::mutex> lock(RuntimeMutex);
+            AddonSubscribers.insert(player->GetGUID().GetRawValue());
+        }
+
+        SendAddonSpecSync(player);
+        SendAddonEnvSync(player);
+
+        if (Map* map = player->FindMap())
+        {
+            uint32 instId = map->GetInstanceId();
+            if (instId > 0)
+            {
+                InstanceTimerState snapshot;
+                bool found = false;
+                {
+                    std::lock_guard<std::mutex> lock(RuntimeMutex);
+                    auto it = ActiveInstanceTimers.find(instId);
+                    if (it != ActiveInstanceTimers.end())
+                    {
+                        snapshot = it->second;
+                        found = true;
+                    }
+                }
+                if (found)
+                    SendAddonTimerStateToPlayer(player, snapshot, true);
+            }
+        }
+    }
+
+    bool TryStartInstanceTimer(Map* map, Player* /*triggerPlayer*/, bool manualStart, std::string* outReply = nullptr)
+    {
+        EnsureConfigLoaded();
+        if (!map)
+            return false;
+
+        bool isDun = false, isRaid = false, isBG = false;
+        GetMapEnv(map, isDun, isRaid, isBG);
+        uint32 instId = map->GetInstanceId();
+        uint32 mapId  = map->GetId();
+        uint32 diff   = static_cast<uint32>(map->GetSpawnMode());
+
+        if (isBG || (!isDun && !isRaid) || instId == 0)
+        {
+            if (outReply) *outReply = "[Timer] You must be inside an instanced Dungeon or Raid.";
+            return false;
+        }
+
+        bool enable = false, tEnable = false, allowEnv = false, reqScaled = true;
+        bool announceChat = true, showBuff = false;
+        uint32 buffSpellId = 0, autoBossPct = 100, defMinTrash = 0;
+        float timeMult = 1.0f, gsWeight = 0.5f;
+        std::string gsMultKey;
+        TimerDiffTimes defTimes;
+        bool hasOverride = false;
+        TimerMapOverrideRule overrideRule;
+
+        {
+            std::shared_lock<std::shared_mutex> cfgLock(ConfigRWLock);
+            enable       = Enable;
+            tEnable      = TimerEnable;
+            allowEnv     = isRaid ? TimerAffectRaids : TimerAffectDungeons;
+            reqScaled    = TimerRequireScaledInstance;
+            announceChat = TimerAnnounceChat;
+            showBuff     = TimerShowBuffIcon;
+            buffSpellId  = TimerBuffSpellId;
+            autoBossPct  = TimerAutoBossPercent;
+            defMinTrash  = isRaid ? TimerMinTrashKillsRaid : TimerMinTrashKillsDungeon;
+            timeMult     = TimerTimeMultiplier;
+            gsMultKey    = TimerGlobalScalingMultKey;
+            gsWeight     = TimerGlobalScalingMultWeight;
+
+            if (!enable || !tEnable)
+            {
+                if (outReply) *outReply = "[Timer] Timed Instance Runs are disabled in mod_global_scaling_loot.conf (GlobalScalingLoot.Timer.Enable = 0).";
+                return false;
+            }
+            if (!allowEnv)
+            {
+                if (outReply) *outReply = "[Timer] Timed Runs are disabled for this instance type.";
+                return false;
+            }
+            if (ExcludedMaps.count(mapId) > 0 || TimerExcludedMaps.count(mapId) > 0)
+            {
+                if (outReply) *outReply = "[Timer] This map is excluded from Timed Runs.";
+                return false;
+            }
+
+            if (isRaid)
+                defTimes = (diff == 0) ? TimerRaidNormal : TimerRaidHeroic;
+            else
+                defTimes = (diff == 0) ? TimerDungeonNormal : TimerDungeonHeroic;
+
+            for (TimerMapOverrideRule const& r : TimerMapOverrides)
+            {
+                if (r.MapId == mapId && (r.Difficulty == -1 || r.Difficulty == static_cast<int32>(diff)))
+                {
+                    hasOverride  = true;
+                    overrideRule = r;
+                    break;
+                }
+            }
+        }
+
+        if (reqScaled)
+        {
+            if (!sConfigMgr->GetOption<bool>("GlobalScaling.Enable", true))
+            {
+                if (outReply) *outReply = "[Timer] Requires mod-global-scaling to be enabled (or set Timer.RequireScaledInstance = 0).";
+                return false;
+            }
+            std::set<uint32> gsExcl = ParseUInt32Set(sConfigMgr->GetOption<std::string>("GlobalScaling.ExcludedMaps", ""));
+            if (gsExcl.count(mapId) > 0)
+            {
+                if (outReply) *outReply = "[Timer] Map is excluded in mod-global-scaling.";
+                return false;
+            }
+        }
+
+        uint32 detectedBosses = 1;
+        {
+            std::shared_lock<std::shared_mutex> poolLock(PoolRWLock);
+            auto itB = AutoMapBossCounts.find(mapId);
+            if (itB != AutoMapBossCounts.end() && itB->second > 0)
+                detectedBosses = std::max<uint32>(1u, static_cast<uint32>(std::ceil(static_cast<double>(itB->second) * static_cast<double>(autoBossPct) / 100.0)));
+        }
+
+        float effMult = timeMult;
+        if (!hasOverride && !gsMultKey.empty())
+        {
+            float gsVal = sConfigMgr->GetOption<float>(gsMultKey, 1.0f);
+            if (gsVal > 0.0f)
+                effMult *= std::max(0.25f, 1.0f + (gsVal - 1.0f) * gsWeight);
+        }
+
+        auto scaleMinToSec = [&](uint32 mins, bool applyMult) -> uint32
+        {
+            if (mins == 0)
+                return 0;
+            double secs = static_cast<double>(mins) * 60.0;
+            if (applyMult)
+                secs *= static_cast<double>(effMult);
+            return std::max<uint32>(60u, static_cast<uint32>(std::llround(secs)));
+        };
+
+        InstanceTimerState st;
+        st.InstanceId     = instId;
+        st.MapId          = mapId;
+        st.Difficulty     = diff;
+        st.IsRaid         = isRaid;
+        st.StartTime      = std::chrono::steady_clock::now();
+        if (hasOverride)
+        {
+            st.GoldSec        = scaleMinToSec(overrideRule.GoldMin, false);
+            st.SilverSec      = scaleMinToSec(overrideRule.SilverMin, false);
+            st.BronzeSec      = scaleMinToSec(overrideRule.BronzeMin, false);
+            st.RequiredBosses = (overrideRule.MinBosses > 0) ? overrideRule.MinBosses : detectedBosses;
+            st.FinalBossEntry = overrideRule.FinalBossEntry;
+            st.RequiredTrash  = overrideRule.MinTrashKills;
+        }
+        else
+        {
+            st.GoldSec        = scaleMinToSec(defTimes.GoldMin, true);
+            st.SilverSec      = scaleMinToSec(defTimes.SilverMin, true);
+            st.BronzeSec      = scaleMinToSec(defTimes.BronzeMin, true);
+            st.RequiredBosses = detectedBosses;
+            st.FinalBossEntry = 0;
+            st.RequiredTrash  = defMinTrash;
+        }
+
+        if (st.GoldSec == 0 && st.SilverSec == 0 && st.BronzeSec == 0)
+        {
+            if (outReply) *outReply = "[Timer] All Gold/Silver/Bronze time limits are 0 for this map.";
+            return false;
+        }
+
+        st.LastAnnouncedTier = static_cast<uint8>(ComputeTimerMedal(0, st.GoldSec, st.SilverSec, st.BronzeSec));
+
+        {
+            std::lock_guard<std::mutex> lock(RuntimeMutex);
+            if (ActiveInstanceTimers.count(instId) > 0)
+            {
+                if (outReply) *outReply = "[Timer] A timed run is already active in this instance.";
+                return false;
+            }
+            if (!manualStart && CompletedInstanceTimers.count(instId) > 0)
+                return false;
+
+            CompletedInstanceTimers.erase(instId);
+            ActiveInstanceTimers[instId] = st;
+        }
+
+        if (showBuff && buffSpellId > 0)
+        {
+            uint32 remSec = ComputeTimerTierRemainingSec(0, st.GoldSec, st.SilverSec, st.BronzeSec);
+            for (auto itr = map->GetPlayers().begin(); itr != map->GetPlayers().end(); ++itr)
+                if (Player* p = itr->GetSource())
+                    SyncTimerBuffForPlayer(p, buffSpellId, remSec);
+        }
+
+        if (announceChat)
+        {
+            std::ostringstream oss;
+            oss << "[Timer] Timed run started! ";
+            if (st.GoldSec > 0)   oss << "Gold: "   << FormatTimerDuration(st.GoldSec)   << " | ";
+            if (st.SilverSec > 0) oss << "Silver: " << FormatTimerDuration(st.SilverSec) << " | ";
+            if (st.BronzeSec > 0) oss << "Bronze: " << FormatTimerDuration(st.BronzeSec) << " | ";
+            oss << "Bosses: 0/" << st.RequiredBosses;
+            if (st.RequiredTrash > 0)
+                oss << " | Trash: 0/" << st.RequiredTrash;
+            BroadcastTimerChat(map, oss.str());
+        }
+
+        BroadcastAddonTimerPacket(map, st, true);
+
+        if (outReply) *outReply = "[Timer] Timed run started for this instance.";
+        return true;
+    }
+
+    bool StopInstanceTimer(Map* map, std::string& outReply)
+    {
+        if (!map || map->GetInstanceId() == 0)
+        {
+            outReply = "[Timer] You are not inside an instanced Dungeon or Raid.";
+            return false;
+        }
+
+        uint32 instId = map->GetInstanceId();
+        bool existed = false;
+        {
+            std::lock_guard<std::mutex> lock(RuntimeMutex);
+            existed = (ActiveInstanceTimers.erase(instId) > 0);
+            if (existed)
+                CompletedInstanceTimers.insert(instId);
+        }
+
+        if (!existed)
+        {
+            outReply = "[Timer] No active timed run in this instance.";
+            return false;
+        }
+
+        uint32 buffSpellId = 0;
+        bool announceChat = true, addonSync = true;
+        {
+            std::shared_lock<std::shared_mutex> cfgLock(ConfigRWLock);
+            buffSpellId  = TimerBuffSpellId;
+            announceChat = TimerAnnounceChat;
+            addonSync    = TimerAddonSync;
+        }
+
+        for (auto itr = map->GetPlayers().begin(); itr != map->GetPlayers().end(); ++itr)
+        {
+            if (Player* p = itr->GetSource())
+            {
+                ClearTimerBuffForPlayer(p, buffSpellId);
+                if (addonSync && IsAddonSubscriber(p))
+                    SendAddonPacket(p, "TIMER|STOP");
+            }
+        }
+
+        if (announceChat)
+            BroadcastTimerChat(map, "[Timer] Timed run cancelled.");
+
+        outReply = "[Timer] Timed run stopped.";
+        return true;
+    }
+
+    void CompleteInstanceTimer(Map* map, InstanceTimerState const& st, TimerMedal medal)
+    {
+        if (!map)
+            return;
+
+        uint32 elapsed = ComputeTimerElapsedSec(st);
+
+        bool announceChat = true, addonSync = true, goldEpic = true, usePLoot = true, rewardBots = false, mailFull = true;
+        uint32 buffSpellId = 0, rewardEmblems = 0, rewardGearRolls = 0, emblemItemId = 0;
+        uint8 poolMode = POOL_DUNGEON, pArmorMode = 1;
+        bool pMatchWeapons = true, pPreferSpec = true, allowEpic = false;
+        uint32 lvlRange = 4, minIlvl = 0, maxIlvl = 200;
+        float bossRareChance = 85.0f, bossEpicChance = 0.0f;
+        std::set<uint32> excludedItemsCopy;
+
+        {
+            std::shared_lock<std::shared_mutex> cfgLock(ConfigRWLock);
+            announceChat    = TimerAnnounceChat;
+            addonSync       = TimerAddonSync;
+            buffSpellId     = TimerBuffSpellId;
+            rewardEmblems   = TimerRewardEmblems[medal];
+            rewardGearRolls = TimerRewardGearRolls[medal];
+            goldEpic        = TimerGoldGuaranteeEpic;
+            usePLoot        = TimerRewardUsePersonalLoot;
+            rewardBots      = TimerRewardBots;
+            mailFull        = TimerRewardSendMailIfFull;
+            pArmorMode      = PersonalLootArmorFilterMode;
+            pMatchWeapons   = PersonalLootMatchClassWeapons;
+            pPreferSpec     = PersonalLootPreferSpecStats;
+            excludedItemsCopy = ExcludedItems;
+
+            // Resolve emblem item ID (map BossEmblems rule -> fallback emblem)
+            for (BossEmblemRule const& er : BossEmblems)
+            {
+                if (er.MapId == st.MapId && (er.Difficulty == -1 || er.Difficulty == static_cast<int32>(st.Difficulty)))
+                {
+                    emblemItemId = er.ItemId;
+                    break;
+                }
+            }
+            if (emblemItemId == 0)
+                emblemItemId = TimerFallbackEmblemItemId;
+
+            InstanceDiffConfig const& cfg = st.IsRaid
+                ? ((st.Difficulty == 0) ? RaidNormal : RaidHeroic)
+                : ((st.Difficulty == 0) ? DungeonNormal : DungeonHeroic);
+
+            poolMode       = cfg.BossPoolMode;
+            lvlRange       = cfg.LevelRange;
+            minIlvl        = cfg.MinIlvl;
+            maxIlvl        = cfg.MaxIlvl;
+            allowEpic      = cfg.AllowEpic;
+            bossRareChance = cfg.BossRareChance;
+            bossEpicChance = cfg.BossEpicChance;
+
+            for (MapOverrideRule const& mo : MapOverrides)
+            {
+                if (mo.MapId == st.MapId && (mo.Difficulty == -1 || mo.Difficulty == static_cast<int32>(st.Difficulty)))
+                {
+                    minIlvl  = mo.MinIlvl;
+                    maxIlvl  = mo.MaxIlvl;
+                    poolMode = mo.BossPoolMode;
+                    break;
+                }
+            }
+        }
+
+        uint32 maxPlayerLvl = sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL);
+        bool useWorldCurve  = (poolMode == POOL_OVERWORLD_BOE);
+        char const* toastTag = (medal == MEDAL_GOLD) ? "TIMER_GOLD" : ((medal == MEDAL_SILVER) ? "TIMER_SILVER" : "TIMER_BRONZE");
+
+        for (auto itr = map->GetPlayers().begin(); itr != map->GetPlayers().end(); ++itr)
+        {
+            Player* member = itr->GetSource();
+            if (!member || !member->IsInWorld())
+                continue;
+
+            ClearTimerBuffForPlayer(member, buffSpellId);
+
+            if (addonSync && IsAddonSubscriber(member))
+            {
+                std::ostringstream oss;
+                oss << "TIMER|END|" << static_cast<uint32>(medal) << "|" << elapsed << "|" << st.Deaths
+                    << "|" << rewardEmblems << "|" << rewardGearRolls;
+                SendAddonPacket(member, oss.str());
+            }
+
+            if (medal == MEDAL_NONE)
+                continue;
+            if (!rewardBots && IsLikelyBotPlayer(member))
+                continue;
+
+            if (rewardEmblems > 0 && emblemItemId > 0)
+            {
+                GrantCurrencyOrItem(member, emblemItemId, rewardEmblems);
+                SendAddonLootToast(member, toastTag, emblemItemId, rewardEmblems);
+            }
+
+            if (rewardGearRolls > 0 && poolMode != POOL_DISABLED)
+            {
+                uint32 gearLvl = std::min<uint32>(st.HighestBossLevel > 0 ? st.HighestBossLevel : member->GetLevel(), maxPlayerLvl);
+
+                for (uint32 r = 0; r < rewardGearRolls; ++r)
+                {
+                    uint8 quality = ITEM_QUALITY_RARE;
+                    if (medal == MEDAL_GOLD && goldEpic && (allowEpic || st.IsRaid || maxIlvl >= 200))
+                        quality = ITEM_QUALITY_EPIC;
+                    else if (allowEpic && bossEpicChance > 0.0f && roll_chance_f(bossEpicChance))
+                        quality = ITEM_QUALITY_EPIC;
+                    else if (bossRareChance > 0.0f)
+                        quality = ITEM_QUALITY_RARE;
+
+                    uint32 itemId = 0;
+                    if (usePLoot)
+                    {
+                        itemId = RollPersonalItemFromPools(
+                            member, poolMode, quality, gearLvl, lvlRange, minIlvl, maxIlvl,
+                            useWorldCurve, false, pArmorMode, pMatchWeapons, pPreferSpec, excludedItemsCopy);
+                        if (itemId == 0 && quality == ITEM_QUALITY_EPIC)
+                            itemId = RollPersonalItemFromPools(
+                                member, poolMode, ITEM_QUALITY_RARE, gearLvl, lvlRange, minIlvl, maxIlvl,
+                                useWorldCurve, false, pArmorMode, pMatchWeapons, pPreferSpec, excludedItemsCopy);
+                    }
+                    else
+                    {
+                        itemId = RollItemFromPools(poolMode, quality, gearLvl, lvlRange, minIlvl, maxIlvl, useWorldCurve, false, excludedItemsCopy);
+                        if (itemId == 0 && quality == ITEM_QUALITY_EPIC)
+                            itemId = RollItemFromPools(poolMode, ITEM_QUALITY_RARE, gearLvl, lvlRange, minIlvl, maxIlvl, useWorldCurve, false, excludedItemsCopy);
+                    }
+
+                    if (itemId > 0)
+                        GrantPersonalLootItem(member, itemId, mailFull, usePLoot && pPreferSpec, toastTag);
+                }
+            }
+        }
+
+        if (announceChat)
+        {
+            std::ostringstream oss;
+            if (medal != MEDAL_NONE)
+            {
+                oss << "[Timer] Completed in " << FormatTimerDuration(elapsed)
+                    << " — Medal: " << GetMedalLabel(medal)
+                    << " (Deaths: " << st.Deaths << ")! Bonus: +"
+                    << rewardEmblems << " emblem(s), +" << rewardGearRolls << " gear roll(s).";
+            }
+            else
+            {
+                oss << "[Timer] Time expired (" << FormatTimerDuration(elapsed) << ", Deaths: " << st.Deaths << ") — no bonus medal earned.";
+            }
+            BroadcastTimerChat(map, oss.str());
+        }
+    }
+
+    void OnTimerCreatureKilled(Player* /*player*/, Creature* killed)
+    {
+        if (!killed)
+            return;
+
+        Map* map = killed->FindMap();
+        if (!map || map->GetInstanceId() == 0)
+            return;
+
+        CreatureTemplate const* cInfo = killed->GetCreatureTemplate();
+        if (!cInfo)
+            return;
+
+        uint32 instId = map->GetInstanceId();
+        uint32 entry  = killed->GetEntry();
+        uint32 tplEntry = cInfo->Entry;
+
+        bool forcedBoss = false, announceChat = true;
+        {
+            std::shared_lock<std::shared_mutex> cfgLock(ConfigRWLock);
+            if (!Enable || !TimerEnable)
+                return;
+            forcedBoss   = (CompanionForcedBosses.count(entry) > 0 || CompanionForcedBosses.count(tplEntry) > 0);
+            announceChat = TimerAnnounceChat;
+        }
+
+        bool isTimerBoss = (cInfo->rank == 3) || killed->IsDungeonBoss() || forcedBoss;
+
+        InstanceTimerState snapshot;
+        bool hasTimer = false;
+        bool completedNow = false;
+        bool bossIncremented = false;
+        TimerMedal earnedMedal = MEDAL_NONE;
+
+        {
+            std::lock_guard<std::mutex> lock(RuntimeMutex);
+            auto it = ActiveInstanceTimers.find(instId);
+            if (it == ActiveInstanceTimers.end())
+                return;
+
+            InstanceTimerState& st = it->second;
+            hasTimer = true;
+
+            if (isTimerBoss || (st.FinalBossEntry > 0 && (entry == st.FinalBossEntry || tplEntry == st.FinalBossEntry)))
+            {
+                if (st.KilledBossEntries.insert(entry).second)
+                    bossIncremented = true;
+                if (st.FinalBossEntry > 0 && (entry == st.FinalBossEntry || tplEntry == st.FinalBossEntry))
+                    st.FinalBossKilled = true;
+                if (killed->GetLevel() > st.HighestBossLevel)
+                    st.HighestBossLevel = killed->GetLevel();
+            }
+            else if (!killed->IsCritter() && !killed->IsTrigger())
+            {
+                ++st.TrashKilled;
+            }
+
+            bool bossesDone = (st.KilledBossEntries.size() >= st.RequiredBosses) &&
+                              (st.FinalBossEntry == 0 || st.FinalBossKilled);
+            bool trashDone  = (st.TrashKilled >= st.RequiredTrash);
+
+            snapshot = st;
+            if (bossesDone && trashDone)
+            {
+                completedNow = true;
+                earnedMedal  = ComputeTimerMedal(ComputeTimerElapsedSec(st), st.GoldSec, st.SilverSec, st.BronzeSec);
+                ActiveInstanceTimers.erase(it);
+                CompletedInstanceTimers.insert(instId);
+            }
+        }
+
+        if (!hasTimer)
+            return;
+
+        if (completedNow)
+        {
+            CompleteInstanceTimer(map, snapshot, earnedMedal);
+            return;
+        }
+
+        if (bossIncremented)
+        {
+            if (announceChat)
+            {
+                uint32 elapsed = ComputeTimerElapsedSec(snapshot);
+                TimerMedal cur = ComputeTimerMedal(elapsed, snapshot.GoldSec, snapshot.SilverSec, snapshot.BronzeSec);
+                std::ostringstream oss;
+                oss << "[Timer] Boss defeated (" << snapshot.KilledBossEntries.size() << "/" << snapshot.RequiredBosses
+                    << ") — Elapsed: " << FormatTimerDuration(elapsed) << " | Current tier: " << GetMedalLabel(cur);
+                if (snapshot.RequiredTrash > 0)
+                    oss << " | Trash: " << snapshot.TrashKilled << "/" << snapshot.RequiredTrash;
+                BroadcastTimerChat(map, oss.str());
+            }
+            BroadcastAddonTimerPacket(map, snapshot, false);
+        }
+    }
+
+    void OnTimerPlayerDied(Player* killed)
+    {
+        if (!killed)
+            return;
+
+        Map* map = killed->FindMap();
+        if (!map || map->GetInstanceId() == 0)
+            return;
+
+        uint32 penalty = 0;
+        bool ignoreBots = true, announceChat = true;
+        {
+            std::shared_lock<std::shared_mutex> cfgLock(ConfigRWLock);
+            if (!Enable || !TimerEnable)
+                return;
+            penalty      = TimerDeathPenaltySeconds;
+            ignoreBots   = TimerIgnoreBotDeaths;
+            announceChat = TimerAnnounceChat;
+        }
+
+        if (ignoreBots && IsLikelyBotPlayer(killed))
+            return;
+
+        uint32 instId = map->GetInstanceId();
+        uint64 pGuid  = killed->GetGUID().GetRawValue();
+        InstanceTimerState snapshot;
+        bool updated = false;
+
+        {
+            std::lock_guard<std::mutex> lock(RuntimeMutex);
+            auto it = ActiveInstanceTimers.find(instId);
+            if (it == ActiveInstanceTimers.end())
+                return;
+
+            InstanceTimerState& st = it->second;
+            if (!st.DeadPlayerGuids.insert(pGuid).second)
+                return;
+
+            ++st.Deaths;
+            st.PenaltySec += penalty;
+            snapshot = st;
+            updated = true;
+        }
+
+        if (updated)
+        {
+            if (announceChat && penalty > 0)
+            {
+                std::ostringstream oss;
+                oss << "[Timer] Death penalty (+" << penalty << "s) — Total deaths: " << snapshot.Deaths
+                    << " | Elapsed: " << FormatTimerDuration(ComputeTimerElapsedSec(snapshot));
+                BroadcastTimerChat(map, oss.str());
+            }
+            BroadcastAddonTimerPacket(map, snapshot, false);
+        }
+    }
+
+    void OnTimerPlayerMapChanged(Player* player)
+    {
+        if (!player || !player->IsInWorld())
+            return;
+
+        EnsureConfigLoaded();
+        Map* map = player->FindMap();
+        if (!map)
+            return;
+
+        bool tEnable = false, showBuff = false;
+        uint8 startMode = TIMER_START_MANUAL;
+        uint32 buffSpellId = 0;
+        {
+            std::shared_lock<std::shared_mutex> cfgLock(ConfigRWLock);
+            tEnable     = Enable && TimerEnable;
+            startMode   = TimerStartModeCfg;
+            showBuff    = TimerShowBuffIcon;
+            buffSpellId = TimerBuffSpellId;
+        }
+
+        if (IsAddonSubscriber(player))
+            SendAddonEnvSync(player);
+
+        uint32 instId = map->GetInstanceId();
+        if (instId == 0)
+        {
+            ClearTimerBuffForPlayer(player, buffSpellId);
+            if (IsAddonSubscriber(player))
+                SendAddonPacket(player, "TIMER|STOP");
+            return;
+        }
+
+        if (!tEnable)
+            return;
+
+        InstanceTimerState snapshot;
+        bool active = false;
+        {
+            std::lock_guard<std::mutex> lock(RuntimeMutex);
+            auto it = ActiveInstanceTimers.find(instId);
+            if (it != ActiveInstanceTimers.end())
+            {
+                snapshot = it->second;
+                active = true;
+            }
+        }
+
+        if (active)
+        {
+            if (showBuff && buffSpellId > 0)
+                SyncTimerBuffForPlayer(player, buffSpellId, ComputeTimerTierRemainingSec(ComputeTimerElapsedSec(snapshot), snapshot.GoldSec, snapshot.SilverSec, snapshot.BronzeSec));
+            if (IsAddonSubscriber(player))
+                SendAddonTimerStateToPlayer(player, snapshot, true);
+        }
+        else if (startMode == TIMER_START_ON_ENTER && !IsLikelyBotPlayer(player))
+        {
+            TryStartInstanceTimer(map, player, false);
+        }
+    }
+
+    void UpdateInstanceTimers(uint32 diff)
+    {
+        TimerUpdateAccumMs += diff;
+        if (TimerUpdateAccumMs < 1000u)
+            return;
+        TimerUpdateAccumMs = 0;
+
+        bool tEnable = false, announceChat = true, showBuff = false;
+        uint32 buffSpellId = 0;
+        {
+            std::shared_lock<std::shared_mutex> cfgLock(ConfigRWLock);
+            tEnable      = Enable && TimerEnable;
+            announceChat = TimerAnnounceChat;
+            showBuff     = TimerShowBuffIcon;
+            buffSpellId  = TimerBuffSpellId;
+        }
+
+        if (!tEnable)
+            return;
+
+        std::vector<uint32> instIds;
+        {
+            std::lock_guard<std::mutex> lock(RuntimeMutex);
+            if (ActiveInstanceTimers.empty())
+                return;
+            instIds.reserve(ActiveInstanceTimers.size());
+            for (auto const& kv : ActiveInstanceTimers)
+                instIds.push_back(kv.first);
+        }
+
+        for (uint32 instId : instIds)
+        {
+            InstanceTimerState st;
+            bool exists = false;
+            {
+                std::lock_guard<std::mutex> lock(RuntimeMutex);
+                auto it = ActiveInstanceTimers.find(instId);
+                if (it != ActiveInstanceTimers.end())
+                {
+                    st = it->second;
+                    exists = true;
+                }
+            }
+            if (!exists)
+                continue;
+
+            Map* map = sMapMgr->FindMap(st.MapId, st.InstanceId);
+            if (!map)
+            {
+                std::lock_guard<std::mutex> lock(RuntimeMutex);
+                ActiveInstanceTimers.erase(instId);
+                continue;
+            }
+
+            uint32 elapsed = ComputeTimerElapsedSec(st);
+            TimerMedal curTier = ComputeTimerMedal(elapsed, st.GoldSec, st.SilverSec, st.BronzeSec);
+            uint32 remSec = ComputeTimerTierRemainingSec(elapsed, st.GoldSec, st.SilverSec, st.BronzeSec);
+
+            bool expiredNow = (curTier == MEDAL_NONE);
+            bool tierChanged = (static_cast<uint8>(curTier) != st.LastAnnouncedTier);
+            bool warn5 = (!expiredNow && !st.Warned5Min && remSec <= 300u && remSec > 60u);
+            bool warn1 = (!expiredNow && !st.Warned1Min && remSec <= 60u && remSec > 0u);
+            bool periodicSync = false;
+
+            // Clear resurrected players from DeadPlayerGuids and sync buff aura
+            std::vector<uint64> aliveGuids;
+            for (auto itr = map->GetPlayers().begin(); itr != map->GetPlayers().end(); ++itr)
+            {
+                if (Player* p = itr->GetSource())
+                {
+                    if (p->IsInWorld() && p->IsAlive())
+                    {
+                        aliveGuids.push_back(p->GetGUID().GetRawValue());
+                        if (!expiredNow && showBuff && buffSpellId > 0)
+                            SyncTimerBuffForPlayer(p, buffSpellId, remSec);
+                    }
+                }
+            }
+
+            {
+                std::lock_guard<std::mutex> lock(RuntimeMutex);
+                auto it = ActiveInstanceTimers.find(instId);
+                if (it == ActiveInstanceTimers.end())
+                    continue;
+
+                if (expiredNow)
+                {
+                    st = it->second;
+                    ActiveInstanceTimers.erase(it);
+                    CompletedInstanceTimers.insert(instId);
+                }
+                else
+                {
+                    for (uint64 ag : aliveGuids)
+                        it->second.DeadPlayerGuids.erase(ag);
+
+                    if (tierChanged)
+                    {
+                        it->second.LastAnnouncedTier = static_cast<uint8>(curTier);
+                        it->second.Warned5Min = false;
+                        it->second.Warned1Min = false;
+                    }
+                    if (warn5) it->second.Warned5Min = true;
+                    if (warn1) it->second.Warned1Min = true;
+
+                    ++it->second.SecondsSinceAddonSync;
+                    if (tierChanged || it->second.SecondsSinceAddonSync >= 5u)
+                    {
+                        it->second.SecondsSinceAddonSync = 0;
+                        periodicSync = true;
+                    }
+                    st = it->second;
+                }
+            }
+
+            if (expiredNow)
+            {
+                CompleteInstanceTimer(map, st, MEDAL_NONE);
+                continue;
+            }
+
+            if (announceChat)
+            {
+                if (tierChanged)
+                {
+                    std::ostringstream oss;
+                    oss << "[Timer] Tier updated: now racing for " << GetMedalLabel(curTier)
+                        << " (" << FormatTimerDuration(remSec) << " remaining).";
+                    BroadcastTimerChat(map, oss.str());
+                }
+                else if (warn5)
+                {
+                    BroadcastTimerChat(map, std::string("[Timer] 5 minutes remaining for ") + GetMedalLabel(curTier) + "!");
+                }
+                else if (warn1)
+                {
+                    BroadcastTimerChat(map, std::string("[Timer] 1 minute remaining for ") + GetMedalLabel(curTier) + "!");
+                }
+            }
+
+            if (periodicSync)
+                BroadcastAddonTimerPacket(map, st, false);
         }
     }
 }
@@ -3365,6 +4658,11 @@ void GlobalScalingLoot_WorldScript::OnStartup()
     GlobalScalingLoot::BuildItemPools();
 }
 
+void GlobalScalingLoot_WorldScript::OnUpdate(uint32 diff)
+{
+    GlobalScalingLoot::UpdateInstanceTimers(diff);
+}
+
 GlobalScalingLoot_CreatureScript::GlobalScalingLoot_CreatureScript()
     : AllCreatureScript("GlobalScalingLoot_CreatureScript") {}
 
@@ -3383,7 +4681,7 @@ void GlobalScalingLoot_CreatureScript::OnCreatureRemoveWorld(Creature* creature)
 GlobalScalingLoot_UnitScript::GlobalScalingLoot_UnitScript()
     : UnitScript("GlobalScalingLoot_UnitScript") {}
 
-void GlobalScalingLoot_UnitScript::OnUnitEnterCombat(Unit* unit, Unit* /*attacker*/)
+void GlobalScalingLoot_UnitScript::OnUnitEnterCombat(Unit* unit, Unit* attacker)
 {
     if (!unit)
         return;
@@ -3391,15 +4689,50 @@ void GlobalScalingLoot_UnitScript::OnUnitEnterCombat(Unit* unit, Unit* /*attacke
     if (Creature* creature = unit->ToCreature())
     {
         uint64 guid = creature->GetGUID().GetRawValue();
-        std::lock_guard<std::mutex> lock(GlobalScalingLoot::RuntimeMutex);
-        GlobalScalingLoot::ScheduledCreatures.erase(guid);
-        GlobalScalingLoot::ProcessedCreatures.erase(guid);
-        GlobalScalingLoot::PendingPersonalLoot.erase(guid);
+        {
+            std::lock_guard<std::mutex> lock(GlobalScalingLoot::RuntimeMutex);
+            GlobalScalingLoot::ScheduledCreatures.erase(guid);
+            GlobalScalingLoot::ProcessedCreatures.erase(guid);
+            GlobalScalingLoot::PendingPersonalLoot.erase(guid);
+        }
+
+        // StartMode 1 (First Combat): only trigger on player/bot-owned combat (ignore NPC-vs-NPC fights)
+        if (attacker && !creature->IsCritter() && !creature->IsTrigger())
+        {
+            if (Player* ownerPlayer = attacker->GetCharmerOrOwnerPlayerOrPlayerItself())
+            {
+                if (Map* map = creature->FindMap())
+                {
+                    if (map->GetInstanceId() > 0)
+                    {
+                        bool autoFirstCombat = false;
+                        {
+                            std::shared_lock<std::shared_mutex> cfgLock(GlobalScalingLoot::ConfigRWLock);
+                            autoFirstCombat = GlobalScalingLoot::Enable &&
+                                              GlobalScalingLoot::TimerEnable &&
+                                              GlobalScalingLoot::TimerStartModeCfg == GlobalScalingLoot::TIMER_START_FIRST_COMBAT;
+                        }
+                        if (autoFirstCombat)
+                            GlobalScalingLoot::TryStartInstanceTimer(map, ownerPlayer, false);
+                    }
+                }
+            }
+        }
     }
 }
 
 GlobalScalingLoot_PlayerScript::GlobalScalingLoot_PlayerScript()
     : PlayerScript("GlobalScalingLoot_PlayerScript") {}
+
+void GlobalScalingLoot_PlayerScript::OnPlayerMapChanged(Player* player)
+{
+    GlobalScalingLoot::OnTimerPlayerMapChanged(player);
+}
+
+void GlobalScalingLoot_PlayerScript::OnPlayerKilledByCreature(Creature* /*killer*/, Player* killed)
+{
+    GlobalScalingLoot::OnTimerPlayerDied(killed);
+}
 
 // Runs right as a creature dies; schedules a 1ms event right after Unit::Kill finishes FillLoot
 // so scaled items, emblems, Personal Loot, and native equipment removal are applied BEFORE GroupLoot / NeedBeforeGreed!
@@ -3421,6 +4754,8 @@ void GlobalScalingLoot_PlayerScript::OnPlayerCreatureKillCredit(Player* player, 
         if (GlobalScalingLoot::ProcessedCreatures.count(guid) > 0 || !GlobalScalingLoot::ScheduledCreatures.insert(guid).second)
             return;
     }
+
+    GlobalScalingLoot::OnTimerCreatureKilled(player, killed);
 
     ObjectGuid killerGuid = player->GetGUID();
     killed->m_Events.AddEvent(new GlobalScalingLootBasicEvent(
@@ -3701,6 +5036,7 @@ void GlobalScalingLoot_PlayerScript::OnPlayerLogout(Player* player)
     std::lock_guard<std::mutex> lock(GlobalScalingLoot::RuntimeMutex);
     GlobalScalingLoot::PendingQuestRewardItems.erase(guid);
     GlobalScalingLoot::PlayerLootSpecOverrides.erase(guid);
+    GlobalScalingLoot::AddonSubscribers.erase(guid);
 }
 
 //==================================================================================================
@@ -3717,6 +5053,8 @@ ChatCommandTable GlobalScalingLoot_CommandScript::GetCommands() const
         { "info",     HandleInfoCommand,     SEC_PLAYER,        Console::No },
         { "status",   HandleStatusCommand,   SEC_PLAYER,        Console::No },
         { "lootspec", HandleLootSpecCommand, SEC_PLAYER,        Console::No },
+        { "timer",    HandleTimerCommand,    SEC_PLAYER,        Console::No },
+        { "sync",     HandleSyncCommand,     SEC_PLAYER,        Console::No },
         { "test",     HandleTestCommand,     SEC_ADMINISTRATOR, Console::No },
         { "rebuild",  HandleRebuildCommand,  SEC_ADMINISTRATOR, Console::No }
     };
@@ -3803,6 +5141,19 @@ bool GlobalScalingLoot_CommandScript::HandleInfoCommand(ChatHandler* handler)
     handler->PSendSysMessage("RAM Pool Overworld BoE -> Grey: {} | White: {} | Green: {} | Blue: {} | Epic: {}",
         ow[0], ow[1], ow[2], ow[3], ow[4]);
     handler->PSendSysMessage("RAM Pool Dungeon       -> Green: {} | Blue: {} | Epic: {}", dun[2], dun[3], dun[4]);
+    bool tEnable = false;
+    uint8 tStartMode = 1;
+    float tMult = 1.0f;
+    size_t tOvCnt = 0;
+    {
+        std::shared_lock<std::shared_mutex> cfgLock(GlobalScalingLoot::ConfigRWLock);
+        tEnable    = GlobalScalingLoot::TimerEnable;
+        tStartMode = GlobalScalingLoot::TimerStartModeCfg;
+        tMult      = GlobalScalingLoot::TimerTimeMultiplier;
+        tOvCnt     = GlobalScalingLoot::TimerMapOverrides.size();
+    }
+    handler->PSendSysMessage("TimedRuns: {} (StartMode: {}, TimeMult: {:.2f}x, MapOverrides: {})",
+        tEnable ? "ON" : "OFF", GlobalScalingLoot::GetTimerStartModeLabel(tStartMode), tMult, tOvCnt);
     handler->PSendSysMessage("RAM Pool Raid          -> Blue: {} | Epic: {}", raid[3], raid[4]);
     return true;
 }
@@ -3894,6 +5245,78 @@ bool GlobalScalingLoot_CommandScript::HandleLootSpecCommand(ChatHandler* handler
     }
 
     handler->PSendSysMessage("Global Scaling Loot: LootSpec set to {}.", GlobalScalingLoot::GetLootSpecOverrideLabel(newSpec));
+    GlobalScalingLoot::SendAddonSpecSync(player);
+    return true;
+}
+
+bool GlobalScalingLoot_CommandScript::HandleTimerCommand(ChatHandler* handler, Optional<std::string> actionArg)
+{
+    Player* player = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr;
+    if (!player)
+        return false;
+
+    Map* map = player->FindMap();
+    std::string action = actionArg ? ToLowerCopy(*actionArg) : "status";
+
+    if (action == "start")
+    {
+        std::string reply;
+        GlobalScalingLoot::TryStartInstanceTimer(map, player, true, &reply);
+        if (!reply.empty())
+            handler->SendSysMessage(reply.c_str());
+        return true;
+    }
+
+    if (action == "stop" || action == "cancel")
+    {
+        std::string reply;
+        GlobalScalingLoot::StopInstanceTimer(map, reply);
+        handler->SendSysMessage(reply.c_str());
+        return true;
+    }
+
+    if (!map || map->GetInstanceId() == 0)
+    {
+        handler->SendSysMessage("[Timer] You are not inside an instanced Dungeon or Raid. Usage: .gsloot timer <start|stop|status>");
+        return true;
+    }
+
+    GlobalScalingLoot::InstanceTimerState st;
+    bool active = false;
+    {
+        std::lock_guard<std::mutex> lock(GlobalScalingLoot::RuntimeMutex);
+        auto it = GlobalScalingLoot::ActiveInstanceTimers.find(map->GetInstanceId());
+        if (it != GlobalScalingLoot::ActiveInstanceTimers.end())
+        {
+            st = it->second;
+            active = true;
+        }
+    }
+
+    if (!active)
+    {
+        handler->SendSysMessage("[Timer] No active timed run in this instance. Use '.gsloot timer start' to begin.");
+        return true;
+    }
+
+    uint32 elapsed = GlobalScalingLoot::ComputeTimerElapsedSec(st);
+    GlobalScalingLoot::TimerMedal cur = GlobalScalingLoot::ComputeTimerMedal(elapsed, st.GoldSec, st.SilverSec, st.BronzeSec);
+    handler->PSendSysMessage("--- Timed Instance Run Status ---");
+    handler->PSendSysMessage("Elapsed: {} (Deaths: {}, Penalty: +{}s) | Current Tier: {}",
+        FormatTimerDuration(elapsed), st.Deaths, st.PenaltySec, GlobalScalingLoot::GetMedalLabel(cur));
+    handler->PSendSysMessage("Limits -> Gold: {} | Silver: {} | Bronze: {}",
+        st.GoldSec > 0 ? FormatTimerDuration(st.GoldSec) : "OFF",
+        st.SilverSec > 0 ? FormatTimerDuration(st.SilverSec) : "OFF",
+        st.BronzeSec > 0 ? FormatTimerDuration(st.BronzeSec) : "OFF");
+    handler->PSendSysMessage("Progress -> Bosses: {}/{} | Trash: {}/{}",
+        st.KilledBossEntries.size(), st.RequiredBosses, st.TrashKilled, st.RequiredTrash);
+    return true;
+}
+
+bool GlobalScalingLoot_CommandScript::HandleSyncCommand(ChatHandler* handler)
+{
+    if (Player* player = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr)
+        GlobalScalingLoot::RegisterAddonSubscriber(player);
     return true;
 }
 

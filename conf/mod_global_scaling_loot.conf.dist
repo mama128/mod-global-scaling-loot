@@ -403,3 +403,134 @@ GlobalScalingLoot.ChestOverrides.EquipmentOnly = 0
 # Example: Battered Chest (2843) scales to Lv 40 chest at 40+, and Lv 75 chest at 75+
 # GlobalScalingLoot.ChestOverrides.List = "2843 2850 40 100.0, 2843 190172 75 100.0"
 GlobalScalingLoot.ChestOverrides.List = ""
+
+#==================================================================================================
+# 6. OPTIONAL TIMED INSTANCE RUNS (GOLD / SILVER / BRONZE) & ADDON SYNC
+#
+# 100% RAM-only, zero SQL / client MPQ edits, and completely disableable (default: 0).
+# Supports all 3 start modes (Manual, First Combat, Instance Enter), all 3 validation methods
+# (auto-detected boss count, optional trash quota, and full per-map overrides), all 3 visual
+# tracking methods (chat announcements, optional hourglass buff aura, and silent CHAT_MSG_ADDON
+# sync for human addon users with zero packets sent to Playerbots).
+#
+# Bonus equipment rolls automatically honor each player's active spec OR their custom
+# '.gsloot lootspec' override (e.g., a Protection Paladin can choose '.gsloot lootspec healer'
+# to receive Healer gear from timed run rewards).
+#==================================================================================================
+
+# Master switch for Timed Instance Runs (supports live .reload config)
+# Default: 0 (Disabled)
+GlobalScalingLoot.Timer.Enable = 0
+
+# How timed runs start inside eligible Dungeons and Raids:
+#   0 = Manual only ('.gsloot timer start')
+#   1 = Auto-start on first player/bot combat in a fresh instance (recommended)
+#   2 = Auto-start immediately on entering a fresh instance
+GlobalScalingLoot.Timer.StartMode = 1
+
+# Environments where Timed Runs are active
+GlobalScalingLoot.Timer.AffectDungeons = 1
+GlobalScalingLoot.Timer.AffectRaids    = 1
+
+# If 1, requires mod-global-scaling to be enabled (GlobalScaling.Enable = 1) and the map not
+# listed in GlobalScaling.ExcludedMaps. Set 0 to allow timers in all Dungeons/Raids.
+GlobalScalingLoot.Timer.RequireScaledInstance = 1
+
+# Comma-separated Map IDs excluded from Timed Runs (in addition to GlobalScalingLoot.ExcludedMaps)
+GlobalScalingLoot.Timer.ExcludedMaps = ""
+
+# --- Difficulty & mod-global-scaling Time Scaling ---
+
+# Global multiplier applied to default Gold / Silver / Bronze times (1.0 = normal, 1.5 = +50% time).
+# Note: Entries in Timer.MapOverrides completely replace default times and ignore this multiplier.
+GlobalScalingLoot.Timer.TimeMultiplier = 1.0
+
+# Optional link to a float multiplier from mod_global_scaling.conf (zero C++ dependency).
+# Leave empty ("") to disable. When set (e.g. a HP multiplier key from mod-global-scaling),
+# default times scale by: TimeMultiplier * (1.0 + (KeyValue - 1.0) * GlobalScalingMultWeight).
+GlobalScalingLoot.Timer.GlobalScalingMultKey    = ""
+GlobalScalingLoot.Timer.GlobalScalingMultWeight = 0.5
+
+# --- Visual Tracking (all 3 can be toggled independently) ---
+
+# 1. Chat announcements on start, boss kills, tier downgrades, 5m/1m warnings, and completion
+GlobalScalingLoot.Timer.AnnounceChat = 1
+
+# 2. Optional in-game buff icon synchronized to the remaining time of the current medal tier.
+#    Requires setting a harmless cosmetic/dummy BuffSpellId (> 0) from Spell.dbc.
+GlobalScalingLoot.Timer.ShowBuffIcon = 0
+GlobalScalingLoot.Timer.BuffSpellId  = 0
+
+# 3. Silent CHAT_MSG_ADDON protocol (prefix "GSL") for the optional companion Lua addon.
+#    Strictly targets subscribed human players ('.gsloot sync'); zero packets sent to Playerbots.
+GlobalScalingLoot.Timer.AddonSync = 1
+
+# --- Completion Validation & Death Penalty ---
+
+# Percentage of auto-detected bosses required when a map has no MinBosses override (1..100, min 1 boss)
+GlobalScalingLoot.Timer.AutoBossPercent = 100
+
+# Optional global trash kill quotas (0 = disabled; can also be set per map in Timer.MapOverrides)
+GlobalScalingLoot.Timer.MinTrashKillsDungeon = 0
+GlobalScalingLoot.Timer.MinTrashKillsRaid    = 0
+
+# Optional time penalty added per player death (in seconds; 0 = disabled)
+GlobalScalingLoot.Timer.DeathPenaltySeconds = 0
+
+# If 1, Playerbot deaths do not trigger DeathPenaltySeconds
+GlobalScalingLoot.Timer.IgnoreBotDeaths = 1
+
+# --- Default Medal Times in Minutes (0 = disable that medal tier) ---
+
+GlobalScalingLoot.Timer.Dungeon.Normal.GoldMinutes   = 20
+GlobalScalingLoot.Timer.Dungeon.Normal.SilverMinutes = 30
+GlobalScalingLoot.Timer.Dungeon.Normal.BronzeMinutes = 40
+
+GlobalScalingLoot.Timer.Dungeon.Heroic.GoldMinutes   = 25
+GlobalScalingLoot.Timer.Dungeon.Heroic.SilverMinutes = 35
+GlobalScalingLoot.Timer.Dungeon.Heroic.BronzeMinutes = 45
+
+GlobalScalingLoot.Timer.Raid.Normal.GoldMinutes      = 45
+GlobalScalingLoot.Timer.Raid.Normal.SilverMinutes    = 65
+GlobalScalingLoot.Timer.Raid.Normal.BronzeMinutes    = 90
+
+GlobalScalingLoot.Timer.Raid.Heroic.GoldMinutes      = 55
+GlobalScalingLoot.Timer.Raid.Heroic.SilverMinutes    = 80
+GlobalScalingLoot.Timer.Raid.Heroic.BronzeMinutes    = 110
+
+# --- Per-Map Full Overrides (completely replaces default times & validation for that map) ---
+# Format: "MapId Difficulty GoldMin SilverMin BronzeMin MinBosses FinalBossEntry MinTrashKills, ..."
+#   - Difficulty     : -1 = any, 0 = Normal/10N, 1 = Heroic/25N, 2 = 10H, 3 = 25H
+#   - MinBosses      : 0 = use auto-detected boss count
+#   - FinalBossEntry : 0 = complete as soon as MinBosses & MinTrashKills are reached
+#   - MinTrashKills  : 0 = no trash quota
+# Example: Deadmines (36) Gold 12m / Silver 18m / Bronze 25m, 4 bosses, VanCleef (639), 0 trash
+# GlobalScalingLoot.Timer.MapOverrides = "36 -1 12 18 25 4 639 0, 409 -1 45 70 100 10 11502 0"
+GlobalScalingLoot.Timer.MapOverrides = ""
+
+# --- Completion Rewards per Medal ---
+
+# Emblem Item ID (or Wowhead Currency ID: 42, 101, 102, 221, 301, 341) used if the map has no
+# matching rule in BossEmblems.List. Set 0 to disable fallback emblems.
+GlobalScalingLoot.Timer.Reward.FallbackEmblemItemId = 47241
+
+GlobalScalingLoot.Timer.Reward.Gold.Emblems     = 3
+GlobalScalingLoot.Timer.Reward.Gold.GearRolls   = 2
+GlobalScalingLoot.Timer.Reward.Silver.Emblems   = 2
+GlobalScalingLoot.Timer.Reward.Silver.GearRolls = 1
+GlobalScalingLoot.Timer.Reward.Bronze.Emblems   = 1
+GlobalScalingLoot.Timer.Reward.Bronze.GearRolls = 0
+
+# If 1, Gold medal gear rolls upgrade to Epic when the instance allows Epics (or is Raid/Heroic)
+GlobalScalingLoot.Timer.Reward.Gold.GuaranteeEpic = 1
+
+# If 1, bonus gear rolls use class/armor/weapon/spec filtering and honor '.gsloot lootspec'
+# even when GlobalScalingLoot.PersonalLoot.Mode = 0. Set 0 for unfiltered boss pool rolls.
+GlobalScalingLoot.Timer.Reward.UsePersonalLoot = 1
+
+# If 1, Playerbots in the instance also receive timed run bonus emblems & gear; 0 = human players only
+GlobalScalingLoot.Timer.Reward.RewardBots = 0
+
+# Send timed run bonus items via in-game mail if the player's bags are full
+GlobalScalingLoot.Timer.Reward.SendMailIfBagFull = 1
+
