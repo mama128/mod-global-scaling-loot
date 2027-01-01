@@ -340,7 +340,12 @@ GlobalScalingLoot.ChestOverrides.List = "2843 2850 40 100.0, 2843 190172 75 100.
 
 ## Compatibility & License
 
-- **Core:** AzerothCore WotLK 3.3.5a (modern `creature.id` DB schema)
-- **Companion:** [`mod-global-scaling`](https://github.com/mama128/mod-global-scaling) (optional but recommended)
-- **Compatible with:** `mod-playerbots`, `mod-epic-bosses`, `mod-class-balancing`, solo play, native Group / Need Before Greed / Master Loot, and optional Personal Loot
-- **License:** GNU AGPL v3
+- **Core:** AzerothCore WotLK 3.3.5a (build `12340`, modern `creature.id` DB schema)
+- **Footprint:** 100% RAM-only — zero core patches, zero SQL writes, zero client DBC/MPQ edits (read-only startup pool scan, fully reversible)
+- **Client Addon:** Optional `GlobalScalingLootUI` (`CHAT_MSG_ADDON`, prefix `GSL`, zero packets sent to Playerbots); 100% functional server-side without the addon
+- **Companion:** [`mod-global-scaling`](https://github.com/mama128/mod-global-scaling) (optional, zero hard C++ dependency — reads live config keys automatically when installed)
+- **Compatible Modules & Playstyles:**
+  - Full ecosystem synergy: [`mod-global-scaling-objectives`](https://github.com/mama128/mod-global-scaling-objectives), [`mod-epic-bosses`](https://github.com/mama128/mod-epic-bosses), and [`mod-class-balancing`](https://github.com/mama128/mod-class-balancing)
+  - `mod-playerbots`, solo play, native Group / Need Before Greed / Master Loot (with 2-hour BoP trade window), and optional Personal Loot
+- **License:** [GNU AGPL v3](https://www.gnu.org/licenses/agpl-3.0.en.html)
+
