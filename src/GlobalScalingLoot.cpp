@@ -41,6 +41,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+#include <type_traits>
 
 using namespace Acore::ChatCommands;
 
@@ -77,6 +78,14 @@ namespace
         std::transform(str.begin(), str.end(), str.begin(),
             [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         return str;
+    }
+
+    std::string TrimCopy(std::string const& str)
+    {
+        size_t first = str.find_first_not_of(" \t\r\n");
+        if (first == std::string::npos) return "";
+        size_t last = str.find_last_not_of(" \t\r\n");
+        return str.substr(first, last - first + 1);
     }
 
     std::set<uint32> ParseUInt32Set(std::string const& str)
@@ -437,6 +446,28 @@ namespace
         return true;
     }
 
+    template <typename T, typename = void>
+    struct HasSessionIsHeadless : std::false_type {};
+    template <typename T>
+    struct HasSessionIsHeadless<T, std::void_t<decltype(std::declval<T*>()->IsHeadless())>> : std::true_type {};
+
+    template <typename T, typename = void>
+    struct HasSessionIsBot : std::false_type {};
+    template <typename T>
+    struct HasSessionIsBot<T, std::void_t<decltype(std::declval<T*>()->IsBot())>> : std::true_type {};
+
+    template <typename SessionT>
+    bool IsBotSessionSafe(SessionT* session)
+    {
+        if constexpr (HasSessionIsHeadless<SessionT>::value)
+            if (session->IsHeadless())
+                return true;
+        if constexpr (HasSessionIsBot<SessionT>::value)
+            if (session->IsBot())
+                return true;
+        return false;
+    }
+
     bool IsLikelyBotPlayer(Player const* player)
     {
         if (!player)
@@ -444,8 +475,10 @@ namespace
         WorldSession* session = const_cast<WorldSession*>(player->GetSession());
         if (!session)
             return true;
+        if (IsBotSessionSafe(session))
+            return true;
         std::string const& addr = session->GetRemoteAddress();
-        if (addr.empty() || addr == "0.0.0.0" || addr == "<none>" || addr == "none")
+        if (addr.empty() || addr == "0.0.0.0" || addr == "<none>" || addr == "none" || addr == "<bot>" || addr == "Bot")
             return true;
         return false;
     }
@@ -693,6 +726,10 @@ namespace GlobalScalingLoot
         uint8  ArmorFilterMode = 1;
         bool   MatchClassWeapons = true;
         bool   PreferSpecStats = true;
+        bool   AvoidDuplicates = true;
+        bool   BadLuckProtection = true;
+        float  BadLuckBonusPct = 10.0f;
+        bool   IsBoss = false;
         bool   SendMailIfFull = true;
         bool   DebugLog = false;
         bool   HasUnlootedHold = false;
@@ -771,6 +808,9 @@ namespace GlobalScalingLoot
     float  PersonalLootChanceMultiplier = 1.0f;
     uint32 PersonalLootMaxItemsPerPlayer = 1;
     bool   PersonalLootSendMailIfBagFull = true;
+    bool   PersonalLootAvoidDuplicates   = true;
+    bool   PersonalLootBadLuckProtection = true;
+    float  PersonalLootBadLuckBonusPct   = 10.0f;
 
     // 2d. Shared Group Quest Drops Config (non-personal legacy quest items -> personal per group member)
     bool GroupQuestDropsEnable          = false;
@@ -856,8 +896,13 @@ namespace GlobalScalingLoot
     std::unordered_map<uint64, LootSpecOverride> PlayerLootSpecOverrides;
     std::unordered_map<uint32, InstanceTimerState> ActiveInstanceTimers;
     std::unordered_set<uint32> CompletedInstanceTimers;
-    std::unordered_set<uint64> AddonSubscribers;
+    std::unordered_map<uint64, ObjectGuid> AddonSubscribers;
+    std::unordered_map<uint64, uint32> PlayerBadLuckMisses;
     uint32 TimerUpdateAccumMs = 0; // Main world thread only
+
+    void SendAddonConfigSync(Player* player);
+    void SendAddonTargetSync(Player* player, Creature* creature);
+    void BroadcastAddonStateToAll();
 
     char const* GetArchetypeLabel(StatArchetype arch)
     {
@@ -1742,6 +1787,9 @@ namespace GlobalScalingLoot
         PersonalLootChanceMultiplier  = std::clamp(sConfigMgr->GetOption<float>("GlobalScalingLoot.PersonalLoot.ChanceMultiplier", 1.0f), 0.01f, 10.0f);
         PersonalLootMaxItemsPerPlayer = std::clamp<uint32>(sConfigMgr->GetOption<uint32>("GlobalScalingLoot.PersonalLoot.MaxItemsPerPlayer", 1), 1u, 4u);
         PersonalLootSendMailIfBagFull = sConfigMgr->GetOption<bool>("GlobalScalingLoot.PersonalLoot.SendMailIfBagFull", true);
+        PersonalLootAvoidDuplicates   = sConfigMgr->GetOption<bool>("GlobalScalingLoot.PersonalLoot.AvoidEquippedDuplicates", true);
+        PersonalLootBadLuckProtection = sConfigMgr->GetOption<bool>("GlobalScalingLoot.PersonalLoot.BadLuckProtection", true);
+        PersonalLootBadLuckBonusPct   = std::clamp(sConfigMgr->GetOption<float>("GlobalScalingLoot.PersonalLoot.BadLuckBonusPct", 10.0f), 1.0f, 50.0f);
 
         // 2d. Shared Group Quest Drops
         GroupQuestDropsEnable          = sConfigMgr->GetOption<bool>("GlobalScalingLoot.GroupQuestDrops.Enable", false);
@@ -2299,7 +2347,8 @@ namespace GlobalScalingLoot
         uint8 armorFilterMode,
         bool matchClassWeapons,
         bool preferSpecStats,
-        std::set<uint32> const& excludedItems)
+        std::set<uint32> const& excludedItems,
+        bool avoidDuplicates = true)
     {
         if (!player || !ArePoolsBuilt.load(std::memory_order_acquire) || poolMode == POOL_DISABLED || quality >= 5)
             return 0;
@@ -2322,18 +2371,16 @@ namespace GlobalScalingLoot
         uint8 playerClass  = player->getClass();
 
         std::vector<uint32> tier2, tier1, tier0;
-        tier2.reserve(128);
-        tier1.reserve(64);
-        tier0.reserve(64);
+        std::vector<uint32> dup2, dup1, dup0;
+        tier2.reserve(128); tier1.reserve(64); tier0.reserve(64);
 
         {
             std::shared_lock<std::shared_mutex> poolLock(PoolRWLock);
 
             auto gather = [&](uint32 lowReqLvl)
             {
-                tier2.clear();
-                tier1.clear();
-                tier0.clear();
+                tier2.clear(); tier1.clear(); tier0.clear();
+                dup2.clear();  dup1.clear();  dup0.clear();
 
                 for (uint8 pIdx : indices)
                 {
@@ -2354,38 +2401,40 @@ namespace GlobalScalingLoot
                         if (!proto || !IsItemAllowedForPersonalLoot(proto, player, armorFilterMode, matchClassWeapons))
                             continue;
 
+                        bool alreadyOwned = avoidDuplicates && (player->GetItemCount(e.ItemId, true) > 0);
+
                         if (!useSpecFilter)
                         {
-                            tier2.push_back(e.ItemId);
+                            (alreadyOwned ? dup2 : tier2).push_back(e.ItemId);
                             continue;
                         }
 
                         StatEval ev = EvaluateItemTemplateForSpec(proto, arch, playerClass);
                         if (ev.HasBadStat)
-                            tier0.push_back(e.ItemId);
+                            (alreadyOwned ? dup0 : tier0).push_back(e.ItemId);
                         else if (ev.HasGoodStat || e.HasRandomEnchant)
-                            tier2.push_back(e.ItemId);
+                            (alreadyOwned ? dup2 : tier2).push_back(e.ItemId);
                         else
-                            tier1.push_back(e.ItemId);
+                            (alreadyOwned ? dup1 : tier1).push_back(e.ItemId);
                     }
                 }
             };
 
             gather(minReqLvl);
 
-            if (tier2.empty() && tier1.empty() && tier0.empty() && minReqLvl > 1u)
+            if (tier2.empty() && tier1.empty() && tier0.empty() && dup2.empty() && dup1.empty() && dup0.empty() && minReqLvl > 1u)
             {
                 uint32 widerMin = (minReqLvl > 10u) ? (minReqLvl - 10u) : 1u;
                 gather(widerMin);
             }
         }
 
-        if (!tier2.empty())
-            return tier2[urand(0, static_cast<uint32>(tier2.size() - 1))];
-        if (!tier1.empty())
-            return tier1[urand(0, static_cast<uint32>(tier1.size() - 1))];
-        if (!tier0.empty())
-            return tier0[urand(0, static_cast<uint32>(tier0.size() - 1))];
+        if (!tier2.empty()) return tier2[urand(0, static_cast<uint32>(tier2.size() - 1))];
+        if (!dup2.empty())  return dup2[urand(0, static_cast<uint32>(dup2.size() - 1))];
+        if (!tier1.empty()) return tier1[urand(0, static_cast<uint32>(tier1.size() - 1))];
+        if (!dup1.empty())  return dup1[urand(0, static_cast<uint32>(dup1.size() - 1))];
+        if (!tier0.empty()) return tier0[urand(0, static_cast<uint32>(tier0.size() - 1))];
+        if (!dup0.empty())  return dup0[urand(0, static_cast<uint32>(dup0.size() - 1))];
 
         return 0;
     }
@@ -2558,12 +2607,17 @@ namespace GlobalScalingLoot
         }
     }
 
+    void SendAddonLootToast(Player* player, char const* sourceTag, uint32 itemId, uint32 count);
+
     void GrantCurrencyToEligiblePlayers(WorldObject const* lootSource, Player* fallbackPlayer, Group* group, uint32 itemId, uint32 count)
     {
         std::vector<Player*> eligible;
         CollectEligibleLooters(lootSource, fallbackPlayer, group, eligible);
         for (Player* p : eligible)
+        {
             GrantCurrencyOrItem(p, itemId, count);
+            SendAddonLootToast(p, "EMBLEM", itemId, count);
+        }
     }
 
     bool IsAddonSubscriber(Player const* player)
@@ -2659,16 +2713,31 @@ namespace GlobalScalingLoot
         if (!player || !player->IsInWorld() || data.PoolMode == POOL_DISABLED || data.MaxItems == 0)
             return 0;
 
+        uint64 pGuid = player->GetGUID().GetRawValue();
+        float blpBonus = 0.0f;
+        bool useBlp = data.IsBoss && data.BadLuckProtection && data.BadLuckBonusPct > 0.0f;
+        if (useBlp)
+        {
+            std::lock_guard<std::mutex> lock(RuntimeMutex);
+            auto itB = PlayerBadLuckMisses.find(pGuid);
+            if (itB != PlayerBadLuckMisses.end())
+                blpBonus = std::min(60.0f, static_cast<float>(itB->second) * data.BadLuckBonusPct);
+        }
+
+        float effE = (data.ChanceE > 0.0f) ? std::min(100.0f, data.ChanceE + blpBonus) : 0.0f;
+        float effR = (data.ChanceR > 0.0f) ? std::min(100.0f, data.ChanceR + ((data.ChanceE <= 0.0f) ? blpBonus : 0.0f)) : 0.0f;
+        float effU = data.ChanceU;
+
         uint32 granted = 0;
         for (uint32 rollIdx = 0; rollIdx < data.MaxItems; ++rollIdx)
         {
             uint8 rolledQuality = 255;
 
-            if (data.ChanceE > 0.0f && roll_chance_f(data.ChanceE))
+            if (effE > 0.0f && roll_chance_f(effE))
                 rolledQuality = ITEM_QUALITY_EPIC;
-            else if (data.ChanceR > 0.0f && roll_chance_f(data.ChanceR))
+            else if (effR > 0.0f && roll_chance_f(effR))
                 rolledQuality = ITEM_QUALITY_RARE;
-            else if (data.ChanceU > 0.0f && roll_chance_f(data.ChanceU))
+            else if (effU > 0.0f && roll_chance_f(effU))
                 rolledQuality = ITEM_QUALITY_UNCOMMON;
 
             if (rolledQuality == 255)
@@ -2680,7 +2749,7 @@ namespace GlobalScalingLoot
                 data.MinIlvl, data.MaxIlvl,
                 data.UseWorldCurve, data.OnlyRandGreens,
                 data.ArmorFilterMode, data.MatchClassWeapons,
-                data.PreferSpecStats, data.ExcludedItems);
+                data.PreferSpecStats, data.ExcludedItems, data.AvoidDuplicates);
 
             if (itemId > 0 && GrantPersonalLootItem(player, itemId, data.SendMailIfFull, data.PreferSpecStats))
             {
@@ -2691,6 +2760,15 @@ namespace GlobalScalingLoot
                         itemId, GetQualityLabel(rolledQuality), player->GetName(), data.CreatureEntry, data.GearLevel, data.PoolMode);
                 }
             }
+        }
+
+        if (useBlp)
+        {
+            std::lock_guard<std::mutex> lock(RuntimeMutex);
+            if (granted > 0)
+                PlayerBadLuckMisses.erase(pGuid);
+            else
+                PlayerBadLuckMisses[pGuid] = std::min<uint32>(PlayerBadLuckMisses[pGuid] + 1u, 10u);
         }
 
         return granted;
@@ -3098,6 +3176,9 @@ namespace GlobalScalingLoot
         float  pLootChanceMult = 1.0f;
         uint32 pLootMaxPerPlayer = 1;
         bool   pLootMailFull = true;
+        bool   pLootAvoidDup = true;
+        bool   pLootBlp = true;
+        float  pLootBlpPct = 10.0f;
 
         bool isBoss = (cInfo->rank == 3 || cInfo->rank == 2 || creature->IsDungeonBoss() || creature->isWorldBoss() || ((cInfo->type_flags & 0x00000004) != 0));
 
@@ -3144,6 +3225,9 @@ namespace GlobalScalingLoot
             pLootChanceMult   = PersonalLootChanceMultiplier;
             pLootMaxPerPlayer = PersonalLootMaxItemsPerPlayer;
             pLootMailFull     = PersonalLootSendMailIfBagFull;
+            pLootAvoidDup     = PersonalLootAvoidDuplicates;
+            pLootBlp          = PersonalLootBadLuckProtection;
+            pLootBlpPct       = PersonalLootBadLuckBonusPct;
 
             // Check CreatureOverrides (bypasses dynamic restrictions!)
             coEnable      = CreatureOverridesEnable;
@@ -3343,6 +3427,10 @@ namespace GlobalScalingLoot
                     pData.ArmorFilterMode   = pLootArmorMode;
                     pData.MatchClassWeapons = pLootMatchWeapons;
                     pData.PreferSpecStats   = pLootPreferSpec;
+                    pData.AvoidDuplicates   = pLootAvoidDup;
+                    pData.BadLuckProtection = pLootBlp;
+                    pData.BadLuckBonusPct   = pLootBlpPct;
+                    pData.IsBoss            = isBoss;
                     pData.SendMailIfFull    = pLootMailFull;
                     pData.DebugLog          = debugLog;
                     pData.ExcludedItems     = excludedItemsCopy;
@@ -3728,8 +3816,20 @@ namespace GlobalScalingLoot
 
         LootSpecOverride ov = GetPlayerLootSpecOverride(player);
         StatArchetype det   = DetectPlayerArchetype(player);
+        uint32 blpMisses = 0u;
+        float blpStep = 10.0f;
+        {
+            std::lock_guard<std::mutex> rtLock(RuntimeMutex);
+            auto itB = PlayerBadLuckMisses.find(player->GetGUID().GetRawValue());
+            if (itB != PlayerBadLuckMisses.end()) blpMisses = itB->second;
+        }
+        {
+            std::shared_lock<std::shared_mutex> cfgLock(ConfigRWLock);
+            blpStep = PersonalLootBadLuckProtection ? PersonalLootBadLuckBonusPct : 0.0f;
+        }
+        uint32 blpPct = static_cast<uint32>(std::min(60.0f, static_cast<float>(blpMisses) * blpStep));
         std::ostringstream oss;
-        oss << "SPEC|" << static_cast<uint32>(ov) << "|" << GetLootSpecOverrideLabel(ov) << "|" << GetArchetypeLabel(det);
+        oss << "SPEC|" << static_cast<uint32>(ov) << "|" << GetLootSpecOverrideLabel(ov) << "|" << GetArchetypeLabel(det) << "|" << blpPct;
         SendAddonPacket(player, oss.str());
     }
 
@@ -3794,10 +3894,175 @@ namespace GlobalScalingLoot
         }
 
         std::ostringstream oss;
+        bool mapExcl = false;
+        {
+            std::shared_lock<std::shared_mutex> cfgLock(ConfigRWLock);
+            mapExcl = (ExcludedMaps.count(mapId) > 0);
+        }
         oss << "ENV|" << mapId << "|" << diff << "|" << static_cast<uint32>(envType) << "|"
             << static_cast<uint32>(pMode) << "|" << minIlvl << "|" << maxIlvl << "|"
-            << (allowEpic ? 1 : 0) << "|" << embId << "|" << embCnt;
+            << (allowEpic ? 1 : 0) << "|" << embId << "|" << embCnt << "|" << (mapExcl ? 1 : 0);
         SendAddonPacket(player, oss.str());
+    }
+
+    void SendAddonConfigSync(Player* player)
+    {
+        if (!player || !IsAddonSubscriber(player))
+            return;
+
+        EnsureConfigLoaded();
+        bool isAdmin = player->GetSession() && player->GetSession()->GetSecurity() >= SEC_ADMINISTRATOR;
+
+        std::ostringstream c1, c2, c3;
+        {
+            std::shared_lock<std::shared_mutex> cfgLock(ConfigRWLock);
+            if (!TimerAddonSync)
+                return;
+
+            c1 << "CFG1|" << (Enable ? 1 : 0) << "|" << (isAdmin ? 1 : 0)
+               << "|" << (OWEnable ? 1 : 0) << "|" << OWMaxIlvl << "|" << OWMaxItemsPerCorpse
+               << "|" << (RemoveNativeEquipOverworld ? 1 : 0) << "|" << (RemoveNativeEquipDungeon ? 1 : 0)
+               << "|" << (RemoveNativeEquipRaid ? 1 : 0) << "|" << (RemoveNativeEquipOnlyIfBonusDropped ? 1 : 0)
+               << "|" << RemoveNativeEquipMinQuality
+               << "|" << (QuestEnable ? 1 : 0) << "|" << QuestMaxPlayerLevel << "|" << QuestMaxIlvl
+               << "|" << (QuestPreferSpecStats ? 1 : 0) << "|" << (QuestAllowQuality[4] ? 1 : 0)
+               << "|" << (BossEmblemsEnable ? 1 : 0) << "|" << (BossEmblemsSkipIfAlreadyPresent ? 1 : 0)
+               << "|" << (CreatureOverridesEnable ? 1 : 0) << "|" << (ChestOverridesEnable ? 1 : 0);
+
+            c2 << "CFG2|" << (DungeonNormal.Enable ? 1 : 0) << "|" << DungeonNormal.MinIlvl << "|" << DungeonNormal.MaxIlvl << "|" << (DungeonNormal.AllowEpic ? 1 : 0) << "|" << DungeonNormal.BossMaxItems
+               << "|" << (DungeonHeroic.Enable ? 1 : 0) << "|" << DungeonHeroic.MinIlvl << "|" << DungeonHeroic.MaxIlvl << "|" << (DungeonHeroic.AllowEpic ? 1 : 0) << "|" << DungeonHeroic.BossMaxItems
+               << "|" << (RaidNormal.Enable ? 1 : 0) << "|" << RaidNormal.MinIlvl << "|" << RaidNormal.MaxIlvl << "|" << (RaidNormal.AllowEpic ? 1 : 0) << "|" << RaidNormal.BossMaxItems
+               << "|" << (RaidHeroic.Enable ? 1 : 0) << "|" << RaidHeroic.MinIlvl << "|" << RaidHeroic.MaxIlvl << "|" << (RaidHeroic.AllowEpic ? 1 : 0) << "|" << RaidHeroic.BossMaxItems;
+
+            c3 << std::fixed << std::setprecision(2)
+               << "CFG3|" << static_cast<uint32>(PersonalLootModeCfg)
+               << "|" << (PersonalLootAffectOverworld ? 1 : 0) << "|" << (PersonalLootAffectDungeons ? 1 : 0) << "|" << (PersonalLootAffectRaids ? 1 : 0)
+               << "|" << (PersonalLootBossOnly ? 1 : 0) << "|" << (PersonalLootAllowSolo ? 1 : 0)
+               << "|" << static_cast<uint32>(PersonalLootArmorFilterMode) << "|" << (PersonalLootMatchClassWeapons ? 1 : 0)
+               << "|" << (PersonalLootPreferSpecStats ? 1 : 0) << "|" << (PersonalLootAvoidDuplicates ? 1 : 0)
+               << "|" << (PersonalLootBadLuckProtection ? 1 : 0) << "|" << std::setprecision(0) << PersonalLootBadLuckBonusPct
+               << "|" << std::setprecision(2) << PersonalLootChanceMultiplier << "|" << PersonalLootMaxItemsPerPlayer
+               << "|" << (GroupQuestDropsEnable ? 1 : 0) << "|" << (GroupQuestDropsAffectOverworld ? 1 : 0)
+               << "|" << (GroupQuestDropsAffectDungeons ? 1 : 0) << "|" << (GroupQuestDropsAffectRaids ? 1 : 0)
+               << "|" << (TimerEnable ? 1 : 0) << "|" << static_cast<uint32>(TimerStartModeCfg)
+               << "|" << (TimerAffectDungeons ? 1 : 0) << "|" << (TimerAffectRaids ? 1 : 0)
+               << "|" << (TimerRequireScaledInstance ? 1 : 0) << "|" << TimerTimeMultiplier
+               << "|" << TimerAutoBossPercent << "|" << TimerDeathPenaltySeconds
+               << "|" << (TimerIgnoreBotDeaths ? 1 : 0) << "|" << (TimerGoldGuaranteeEpic ? 1 : 0)
+               << "|" << (TimerRewardUsePersonalLoot ? 1 : 0) << "|" << (TimerRewardBots ? 1 : 0)
+               << "|" << TimerRewardEmblems[MEDAL_GOLD] << "|" << TimerRewardGearRolls[MEDAL_GOLD]
+               << "|" << TimerRewardEmblems[MEDAL_SILVER] << "|" << TimerRewardGearRolls[MEDAL_SILVER]
+               << "|" << TimerRewardEmblems[MEDAL_BRONZE] << "|" << TimerRewardGearRolls[MEDAL_BRONZE];
+        }
+
+        SendAddonPacket(player, c1.str());
+        SendAddonPacket(player, c2.str());
+        SendAddonPacket(player, c3.str());
+    }
+
+    void SendAddonTargetSync(Player* player, Creature* creature)
+    {
+        if (!player || !IsAddonSubscriber(player))
+            return;
+        if (!creature || !creature->IsInWorld() || !creature->FindMap())
+        {
+            SendAddonPacket(player, "TARGET|NONE");
+            return;
+        }
+        CreatureTemplate const* cInfo = creature->GetCreatureTemplate();
+        if (!cInfo) { SendAddonPacket(player, "TARGET|NONE"); return; }
+
+        Map const* map = creature->FindMap();
+        bool isDun = false, isRaid = false, isBG = false;
+        GetMapEnv(map, isDun, isRaid, isBG);
+        uint32 mapId = map->GetId();
+        uint32 diff  = static_cast<uint32>(map->GetSpawnMode());
+        uint32 entry = creature->GetEntry();
+        uint32 tplEntry = cInfo->Entry;
+        uint32 nativeMax = std::max<uint32>(1u, cInfo->maxlevel > 0 ? cInfo->maxlevel : cInfo->minlevel);
+        uint32 liveLvl = creature->GetLevel();
+        int32 delta = static_cast<int32>(liveLvl) - static_cast<int32>(nativeMax);
+        uint32 gearLvl = std::min<uint32>(liveLvl, sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL));
+
+        bool isBoss = (cInfo->rank == 3 || cInfo->rank == 2 || creature->IsDungeonBoss() || creature->isWorldBoss() || ((cInfo->type_flags & 0x00000004) != 0));
+        bool isExcl = false, eligible = false;
+        uint8 poolMode = POOL_DISABLED;
+        uint32 minIlvl = 0, maxIlvl = 200, embId = 0, embCnt = 0;
+        float cU = 0.0f, cR = 0.0f, cE = 0.0f;
+        size_t coCnt = 0;
+
+        {
+            std::shared_lock<std::shared_mutex> cfgLock(ConfigRWLock);
+            if (!isBoss && (CompanionForcedBosses.count(entry) > 0 || CompanionForcedBosses.count(tplEntry) > 0)) isBoss = true;
+            isExcl = (ExcludedMaps.count(mapId) > 0 || ExcludedCreatures.count(entry) > 0 || ExcludedCreatures.count(tplEntry) > 0);
+            auto itCo = CreatureOverrides.find(entry);
+            if (itCo == CreatureOverrides.end() && tplEntry != entry) itCo = CreatureOverrides.find(tplEntry);
+            if (itCo != CreatureOverrides.end()) coCnt = itCo->second.size();
+            if (BossEmblemsEnable && isBoss && !isExcl)
+            {
+                for (BossEmblemRule const& er : BossEmblems)
+                    if (er.MapId == mapId && (er.Difficulty == -1 || er.Difficulty == static_cast<int32>(diff)))
+                    { embId = er.ItemId; embCnt = er.Count; break; }
+            }
+            if (!isExcl && !isBG && Enable)
+            {
+                if (!isDun && !isRaid)
+                {
+                    eligible = OWEnable && gearLvl >= OWMinLevel && gearLvl <= OWMaxLevel && delta >= static_cast<int32>(OWMinLevelDelta);
+                    poolMode = OWPoolMode; minIlvl = OWMinIlvl; maxIlvl = OWMaxIlvl;
+                    uint8 rk = (cInfo->rank <= 4) ? cInfo->rank : 0;
+                    cU = OWRankChances[rk].Uncommon; cR = OWRankChances[rk].Rare; cE = OWRankChances[rk].Epic;
+                }
+                else
+                {
+                    InstanceDiffConfig const& cfg = isRaid ? ((diff == 0) ? RaidNormal : RaidHeroic) : ((diff == 0) ? DungeonNormal : DungeonHeroic);
+                    eligible = cfg.Enable && gearLvl >= cfg.MinLevel && gearLvl <= cfg.MaxLevel && delta >= static_cast<int32>(cfg.MinLevelDelta);
+                    poolMode = isBoss ? cfg.BossPoolMode : cfg.TrashPoolMode;
+                    minIlvl = cfg.MinIlvl; maxIlvl = cfg.MaxIlvl;
+                    if (isBoss)
+                    {
+                        cU = 0.0f; cR = cfg.BossRareChance; cE = cfg.AllowEpic ? cfg.BossEpicChance : 0.0f;
+                        for (MapOverrideRule const& mo : MapOverrides)
+                            if (mo.MapId == mapId && (mo.Difficulty == -1 || mo.Difficulty == static_cast<int32>(diff)))
+                            { minIlvl = mo.MinIlvl; maxIlvl = mo.MaxIlvl; poolMode = mo.BossPoolMode; break; }
+                    }
+                    else { cU = cfg.TrashChances.Uncommon; cR = cfg.TrashChances.Rare; cE = cfg.AllowEpic ? cfg.TrashChances.Epic : 0.0f; }
+                }
+            }
+        }
+
+        std::string safeName = creature->GetName();
+        for (char& ch : safeName) if (ch == '|' || ch == '\t' || ch == '\r' || ch == '\n') ch = ' ';
+        if (safeName.size() > 48u) safeName.resize(48u);
+
+        std::ostringstream oss;
+        oss << std::fixed << std::setprecision(1)
+            << "TGT|" << entry << "|" << (isBoss ? 1 : 0) << "|" << (isExcl ? 1 : 0) << "|" << (eligible ? 1 : 0)
+            << "|" << nativeMax << "|" << liveLvl << "|" << delta << "|" << static_cast<uint32>(poolMode)
+            << "|" << minIlvl << "|" << maxIlvl << "|" << cU << "|" << cR << "|" << cE
+            << "|" << embId << "|" << embCnt << "|" << coCnt << "|" << safeName;
+        SendAddonPacket(player, oss.str());
+    }
+
+    void BroadcastAddonStateToAll()
+    {
+        std::vector<ObjectGuid> subs;
+        {
+            std::lock_guard<std::mutex> lock(RuntimeMutex);
+            if (AddonSubscribers.empty()) return;
+            subs.reserve(AddonSubscribers.size());
+            for (auto const& kv : AddonSubscribers) subs.push_back(kv.second);
+        }
+        for (ObjectGuid const& g : subs)
+        {
+            if (Player* p = ObjectAccessor::FindPlayer(g))
+                if (p->IsInWorld())
+                {
+                    SendAddonConfigSync(p);
+                    SendAddonSpecSync(p);
+                    SendAddonEnvSync(p);
+                }
+        }
     }
 
     void SendAddonTimerStateToPlayer(Player* player, InstanceTimerState const& st, bool isStart)
@@ -3848,18 +4113,27 @@ namespace GlobalScalingLoot
         }
     }
 
-    void RegisterAddonSubscriber(Player* player)
+    void RegisterAddonSubscriber(Player* player, Creature* selectedCreature = nullptr, bool targetOnly = false)
     {
         if (!player || IsLikelyBotPlayer(player))
             return;
 
         {
             std::lock_guard<std::mutex> lock(RuntimeMutex);
-            AddonSubscribers.insert(player->GetGUID().GetRawValue());
+            AddonSubscribers[player->GetGUID().GetRawValue()] = player->GetGUID();
         }
 
+        if (targetOnly)
+        {
+            SendAddonTargetSync(player, selectedCreature);
+            return;
+        }
+
+        SendAddonConfigSync(player);
         SendAddonSpecSync(player);
         SendAddonEnvSync(player);
+        if (selectedCreature)
+            SendAddonTargetSync(player, selectedCreature);
 
         if (Map* map = player->FindMap())
         {
@@ -4651,6 +4925,8 @@ void GlobalScalingLoot_WorldScript::OnBeforeConfigLoad(bool /*reload*/)
 void GlobalScalingLoot_WorldScript::OnAfterConfigLoad(bool reload)
 {
     GlobalScalingLoot::LoadConfig(reload);
+    if (reload)
+        GlobalScalingLoot::BroadcastAddonStateToAll();
 }
 
 void GlobalScalingLoot_WorldScript::OnStartup()
@@ -5036,6 +5312,7 @@ void GlobalScalingLoot_PlayerScript::OnPlayerLogout(Player* player)
     std::lock_guard<std::mutex> lock(GlobalScalingLoot::RuntimeMutex);
     GlobalScalingLoot::PendingQuestRewardItems.erase(guid);
     GlobalScalingLoot::PlayerLootSpecOverrides.erase(guid);
+    GlobalScalingLoot::PlayerBadLuckMisses.erase(guid);
     GlobalScalingLoot::AddonSubscribers.erase(guid);
 }
 
@@ -5048,15 +5325,26 @@ GlobalScalingLoot_CommandScript::GlobalScalingLoot_CommandScript()
 
 ChatCommandTable GlobalScalingLoot_CommandScript::GetCommands() const
 {
+    static ChatCommandTable targetSubTable =
+    {
+        { "exclude", HandleTargetExcludeCommand, SEC_ADMINISTRATOR, Console::No }
+    };
+
     static ChatCommandTable gslootTable =
     {
-        { "info",     HandleInfoCommand,     SEC_PLAYER,        Console::No },
-        { "status",   HandleStatusCommand,   SEC_PLAYER,        Console::No },
-        { "lootspec", HandleLootSpecCommand, SEC_PLAYER,        Console::No },
-        { "timer",    HandleTimerCommand,    SEC_PLAYER,        Console::No },
-        { "sync",     HandleSyncCommand,     SEC_PLAYER,        Console::No },
-        { "test",     HandleTestCommand,     SEC_ADMINISTRATOR, Console::No },
-        { "rebuild",  HandleRebuildCommand,  SEC_ADMINISTRATOR, Console::No }
+        { "info",        HandleInfoCommand,        SEC_PLAYER,        Console::No },
+        { "status",      HandleStatusCommand,      SEC_PLAYER,        Console::No },
+        { "lootspec",    HandleLootSpecCommand,    SEC_PLAYER,        Console::No },
+        { "timer",       HandleTimerCommand,       SEC_PLAYER,        Console::No },
+        { "sync",        HandleSyncCommand,        SEC_PLAYER,        Console::No },
+        { "toggle",      HandleToggleCommand,      SEC_ADMINISTRATOR, Console::No },
+        { "set",         HandleSetCommand,         SEC_ADMINISTRATOR, Console::No },
+        { "preset",      HandlePresetCommand,      SEC_ADMINISTRATOR, Console::No },
+        { "emblem",      HandleEmblemCommand,      SEC_ADMINISTRATOR, Console::No },
+        { "mapoverride", HandleMapOverrideCommand, SEC_ADMINISTRATOR, Console::No },
+        { "target",      targetSubTable },
+        { "test",        HandleTestCommand,        SEC_ADMINISTRATOR, Console::No },
+        { "rebuild",     HandleRebuildCommand,     SEC_ADMINISTRATOR, Console::No }
     };
 
     static ChatCommandTable rootTable = { { "gsloot", gslootTable } };
@@ -5313,10 +5601,437 @@ bool GlobalScalingLoot_CommandScript::HandleTimerCommand(ChatHandler* handler, O
     return true;
 }
 
-bool GlobalScalingLoot_CommandScript::HandleSyncCommand(ChatHandler* handler)
+bool GlobalScalingLoot_CommandScript::HandleSyncCommand(ChatHandler* handler, Optional<std::string> subArg)
 {
     if (Player* player = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr)
-        GlobalScalingLoot::RegisterAddonSubscriber(player);
+    {
+        bool targetOnly = subArg && (ToLowerCopy(*subArg) == "target");
+        GlobalScalingLoot::RegisterAddonSubscriber(player, handler->getSelectedCreature(), targetOnly);
+    }
+    return true;
+}
+
+bool GlobalScalingLoot_CommandScript::HandleToggleCommand(ChatHandler* handler)
+{
+    GlobalScalingLoot::EnsureConfigLoaded();
+    bool newState = false;
+    {
+        std::unique_lock<std::shared_mutex> lock(GlobalScalingLoot::ConfigRWLock);
+        GlobalScalingLoot::Enable = !GlobalScalingLoot::Enable;
+        newState = GlobalScalingLoot::Enable;
+    }
+    handler->PSendSysMessage("Global Scaling Loot is now: {}", newState ? "ENABLED" : "DISABLED");
+    GlobalScalingLoot::BroadcastAddonStateToAll();
+    return true;
+}
+
+bool GlobalScalingLoot_CommandScript::HandleSetCommand(ChatHandler* handler, Optional<std::string> keyArg, Optional<std::string> valArg)
+{
+    GlobalScalingLoot::EnsureConfigLoaded();
+    if (!keyArg)
+    {
+        handler->PSendSysMessage("Usage: .gsloot set <key> [value]");
+        handler->PSendSysMessage("Core/Cleanup: ow, owmaxilvl, owmaxitems, remow, remdun, remraid, remonlybonus, remminqual, excludemap, emblems, emblemsskip, creatureov, chestov");
+        handler->PSendSysMessage("Instances: dn/dh/rn/rh + [minilvl|maxilvl|epic|bossmax], quest, questmaxlvl, questmaxilvl, questspec, questepic");
+        handler->PSendSysMessage("Personal/Group: plootmode (0-2), plootow, plootdun, plootraid, plootbossonly, plootsolo, plootarmor (0-2), plootweapons, plootspec, plootnodup, plootblp, plootblpstep, plootmult, plootmax, gqd, gqdow, gqddun, gqdraid");
+        handler->PSendSysMessage("Timers: timer, timerstart (0-2), timerdun, timerraid, timerreqscaled, timermult, timerbosspct, timerdeathpen, timerignorebots, timergoldepic, timerploot, timerbots, timergoldemb/gear, timersilveremb/gear, timerbronzeemb/gear");
+        return true;
+    }
+
+    std::string key = ToLowerCopy(TrimCopy(*keyArg));
+    std::string valStr = valArg ? TrimCopy(*valArg) : "";
+    std::string valLower = ToLowerCopy(valStr);
+    std::string valNumStr = valStr;
+    std::replace(valNumStr.begin(), valNumStr.end(), ',', '.');
+
+    auto parseBool = [&](bool cur, bool& out) -> bool
+    {
+        if (valLower.empty() || valLower == "toggle") { out = !cur; return true; }
+        if (valLower == "1" || valLower == "on" || valLower == "true" || valLower == "yes") { out = true; return true; }
+        if (valLower == "0" || valLower == "off" || valLower == "false" || valLower == "no") { out = false; return true; }
+        return false;
+    };
+    auto parseUInt = [&](uint32 mn, uint32 mx, uint32& out) -> bool
+    {
+        if (valNumStr.empty()) return false;
+        try { out = std::clamp<uint32>(static_cast<uint32>(std::stoul(valNumStr)), mn, mx); return true; } catch (...) { return false; }
+    };
+    auto parseFloat = [&](float mn, float mx, float& out) -> bool
+    {
+        if (valNumStr.empty()) return false;
+        try { float v = std::stof(valNumStr); if (!std::isfinite(v)) return false; out = std::clamp(v, mn, mx); return true; } catch (...) { return false; }
+    };
+
+    Player* player = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr;
+    Map* curMap = player ? player->FindMap() : nullptr;
+    std::string msg;
+
+    {
+        std::unique_lock<std::shared_mutex> cfgLock(GlobalScalingLoot::ConfigRWLock);
+
+        struct BoolOpt  { char const* Key; bool* Field; char const* Label; };
+        struct UIntOpt  { char const* Key; uint32* Field; uint32 MinV; uint32 MaxV; char const* Label; };
+        struct UInt8Opt { char const* Key; uint8* Field; uint32 MinV; uint32 MaxV; char const* Label; };
+        struct FloatOpt { char const* Key; float* Field; float MinV; float MaxV; char const* Label; int Prec; };
+
+        static const BoolOpt boolOpts[] = {
+            { "ow",              &GlobalScalingLoot::OWEnable,                              "Overworld.Enable" },
+            { "remow",           &GlobalScalingLoot::RemoveNativeEquipOverworld,            "Overworld.RemoveNativeEquipment" },
+            { "remdun",          &GlobalScalingLoot::RemoveNativeEquipDungeon,              "Dungeon.RemoveNativeEquipment" },
+            { "remraid",         &GlobalScalingLoot::RemoveNativeEquipRaid,                 "Raid.RemoveNativeEquipment" },
+            { "remonlybonus",    &GlobalScalingLoot::RemoveNativeEquipOnlyIfBonusDropped,   "RemoveNative.OnlyIfBonusDropped" },
+            { "quest",           &GlobalScalingLoot::QuestEnable,                           "Quest.Enable" },
+            { "questspec",       &GlobalScalingLoot::QuestPreferSpecStats,                  "Quest.PreferSpecStats" },
+            { "questepic",       &GlobalScalingLoot::QuestAllowQuality[4],                  "Quest.AllowEpic" },
+            { "emblems",         &GlobalScalingLoot::BossEmblemsEnable,                     "BossEmblems.Enable" },
+            { "emblemsskip",     &GlobalScalingLoot::BossEmblemsSkipIfAlreadyPresent,       "BossEmblems.SkipIfAlreadyPresent" },
+            { "creatureov",      &GlobalScalingLoot::CreatureOverridesEnable,               "CreatureOverrides.Enable" },
+            { "chestov",         &GlobalScalingLoot::ChestOverridesEnable,                  "ChestOverrides.Enable" },
+            { "dn",              &GlobalScalingLoot::DungeonNormal.Enable,                  "Dungeon.Normal.Enable" },
+            { "dnepic",          &GlobalScalingLoot::DungeonNormal.AllowEpic,               "Dungeon.Normal.AllowEpic" },
+            { "dh",              &GlobalScalingLoot::DungeonHeroic.Enable,                  "Dungeon.Heroic.Enable" },
+            { "dhepic",          &GlobalScalingLoot::DungeonHeroic.AllowEpic,               "Dungeon.Heroic.AllowEpic" },
+            { "rn",              &GlobalScalingLoot::RaidNormal.Enable,                     "Raid.Normal.Enable" },
+            { "rnepic",          &GlobalScalingLoot::RaidNormal.AllowEpic,                  "Raid.Normal.AllowEpic" },
+            { "rh",              &GlobalScalingLoot::RaidHeroic.Enable,                     "Raid.Heroic.Enable" },
+            { "rhepic",          &GlobalScalingLoot::RaidHeroic.AllowEpic,                  "Raid.Heroic.AllowEpic" },
+            { "plootow",         &GlobalScalingLoot::PersonalLootAffectOverworld,           "PersonalLoot.AffectOverworld" },
+            { "plootdun",        &GlobalScalingLoot::PersonalLootAffectDungeons,            "PersonalLoot.AffectDungeons" },
+            { "plootraid",       &GlobalScalingLoot::PersonalLootAffectRaids,               "PersonalLoot.AffectRaids" },
+            { "plootbossonly",   &GlobalScalingLoot::PersonalLootBossOnly,                  "PersonalLoot.BossOnly" },
+            { "plootsolo",       &GlobalScalingLoot::PersonalLootAllowSolo,                 "PersonalLoot.AllowSolo" },
+            { "plootweapons",    &GlobalScalingLoot::PersonalLootMatchClassWeapons,         "PersonalLoot.MatchClassWeapons" },
+            { "plootspec",       &GlobalScalingLoot::PersonalLootPreferSpecStats,           "PersonalLoot.PreferSpecStats" },
+            { "plootnodup",      &GlobalScalingLoot::PersonalLootAvoidDuplicates,           "PersonalLoot.AvoidEquippedDuplicates" },
+            { "plootblp",        &GlobalScalingLoot::PersonalLootBadLuckProtection,         "PersonalLoot.BadLuckProtection" },
+            { "plootmail",       &GlobalScalingLoot::PersonalLootSendMailIfBagFull,         "PersonalLoot.SendMailIfBagFull" },
+            { "gqd",             &GlobalScalingLoot::GroupQuestDropsEnable,                 "GroupQuestDrops.Enable" },
+            { "gqdow",           &GlobalScalingLoot::GroupQuestDropsAffectOverworld,        "GroupQuestDrops.AffectOverworld" },
+            { "gqddun",          &GlobalScalingLoot::GroupQuestDropsAffectDungeons,         "GroupQuestDrops.AffectDungeons" },
+            { "gqdraid",         &GlobalScalingLoot::GroupQuestDropsAffectRaids,            "GroupQuestDrops.AffectRaids" },
+            { "timer",           &GlobalScalingLoot::TimerEnable,                           "Timer.Enable" },
+            { "timerdun",        &GlobalScalingLoot::TimerAffectDungeons,                   "Timer.AffectDungeons" },
+            { "timerraid",       &GlobalScalingLoot::TimerAffectRaids,                      "Timer.AffectRaids" },
+            { "timerreqscaled",  &GlobalScalingLoot::TimerRequireScaledInstance,            "Timer.RequireScaledInstance" },
+            { "timerchat",       &GlobalScalingLoot::TimerAnnounceChat,                     "Timer.AnnounceChat" },
+            { "timerignorebots", &GlobalScalingLoot::TimerIgnoreBotDeaths,                  "Timer.IgnoreBotDeaths" },
+            { "timergoldepic",   &GlobalScalingLoot::TimerGoldGuaranteeEpic,                "Timer.Reward.Gold.GuaranteeEpic" },
+            { "timerploot",      &GlobalScalingLoot::TimerRewardUsePersonalLoot,            "Timer.Reward.UsePersonalLoot" },
+            { "timerbots",       &GlobalScalingLoot::TimerRewardBots,                       "Timer.Reward.RewardBots" },
+        };
+
+        static const UIntOpt uintOpts[] = {
+            { "owmaxilvl",       &GlobalScalingLoot::OWMaxIlvl,                             0u, 300u, "Overworld.MaxIlvl" },
+            { "owmaxitems",      &GlobalScalingLoot::OWMaxItemsPerCorpse,                   0u, 8u,   "Overworld.MaxItemsPerCorpse" },
+            { "remminqual",      &GlobalScalingLoot::RemoveNativeEquipMinQuality,           0u, 4u,   "RemoveNative.MinQuality" },
+            { "questmaxlvl",     &GlobalScalingLoot::QuestMaxPlayerLevel,                   1u, 80u,  "Quest.MaxPlayerLevel" },
+            { "questmaxilvl",    &GlobalScalingLoot::QuestMaxIlvl,                          0u, 300u, "Quest.MaxIlvl" },
+            { "dnminilvl",       &GlobalScalingLoot::DungeonNormal.MinIlvl,                 0u, 300u, "Dungeon.Normal.MinIlvl" },
+            { "dnmaxilvl",       &GlobalScalingLoot::DungeonNormal.MaxIlvl,                 0u, 300u, "Dungeon.Normal.MaxIlvl" },
+            { "dnbossmax",       &GlobalScalingLoot::DungeonNormal.BossMaxItems,            0u, 8u,   "Dungeon.Normal.Boss.MaxItems" },
+            { "dhminilvl",       &GlobalScalingLoot::DungeonHeroic.MinIlvl,                 0u, 300u, "Dungeon.Heroic.MinIlvl" },
+            { "dhmaxilvl",       &GlobalScalingLoot::DungeonHeroic.MaxIlvl,                 0u, 300u, "Dungeon.Heroic.MaxIlvl" },
+            { "dhbossmax",       &GlobalScalingLoot::DungeonHeroic.BossMaxItems,            0u, 8u,   "Dungeon.Heroic.Boss.MaxItems" },
+            { "rnminilvl",       &GlobalScalingLoot::RaidNormal.MinIlvl,                    0u, 300u, "Raid.Normal.MinIlvl" },
+            { "rnmaxilvl",       &GlobalScalingLoot::RaidNormal.MaxIlvl,                    0u, 300u, "Raid.Normal.MaxIlvl" },
+            { "rnbossmax",       &GlobalScalingLoot::RaidNormal.BossMaxItems,               0u, 8u,   "Raid.Normal.Boss.MaxItems" },
+            { "rhminilvl",       &GlobalScalingLoot::RaidHeroic.MinIlvl,                    0u, 300u, "Raid.Heroic.MinIlvl" },
+            { "rhmaxilvl",       &GlobalScalingLoot::RaidHeroic.MaxIlvl,                    0u, 300u, "Raid.Heroic.MaxIlvl" },
+            { "rhbossmax",       &GlobalScalingLoot::RaidHeroic.BossMaxItems,               0u, 8u,   "Raid.Heroic.Boss.MaxItems" },
+            { "plootmax",        &GlobalScalingLoot::PersonalLootMaxItemsPerPlayer,         1u, 4u,   "PersonalLoot.MaxItemsPerPlayer" },
+            { "timerbosspct",    &GlobalScalingLoot::TimerAutoBossPercent,                  1u, 100u, "Timer.AutoBossPercent" },
+            { "timerdeathpen",   &GlobalScalingLoot::TimerDeathPenaltySeconds,              0u, 300u, "Timer.DeathPenaltySeconds" },
+            { "timergoldemb",    &GlobalScalingLoot::TimerRewardEmblems[GlobalScalingLoot::MEDAL_GOLD],     0u, 100u, "Timer.Gold.Emblems" },
+            { "timergoldgear",   &GlobalScalingLoot::TimerRewardGearRolls[GlobalScalingLoot::MEDAL_GOLD],   0u, 8u,   "Timer.Gold.GearRolls" },
+            { "timersilveremb",  &GlobalScalingLoot::TimerRewardEmblems[GlobalScalingLoot::MEDAL_SILVER],   0u, 100u, "Timer.Silver.Emblems" },
+            { "timersilvergear", &GlobalScalingLoot::TimerRewardGearRolls[GlobalScalingLoot::MEDAL_SILVER], 0u, 8u,   "Timer.Silver.GearRolls" },
+            { "timerbronzeemb",  &GlobalScalingLoot::TimerRewardEmblems[GlobalScalingLoot::MEDAL_BRONZE],   0u, 100u, "Timer.Bronze.Emblems" },
+            { "timerbronzegear", &GlobalScalingLoot::TimerRewardGearRolls[GlobalScalingLoot::MEDAL_BRONZE], 0u, 8u,   "Timer.Bronze.GearRolls" },
+        };
+
+        static const UInt8Opt uint8Opts[] = {
+            { "plootmode",  &GlobalScalingLoot::PersonalLootModeCfg,         0u, 2u, "PersonalLoot.Mode" },
+            { "plootarmor", &GlobalScalingLoot::PersonalLootArmorFilterMode, 0u, 2u, "PersonalLoot.ArmorFilterMode" },
+            { "timerstart", &GlobalScalingLoot::TimerStartModeCfg,           0u, 2u, "Timer.StartMode" },
+        };
+
+        static const FloatOpt floatOpts[] = {
+            { "plootmult",    &GlobalScalingLoot::PersonalLootChanceMultiplier, 0.05f, 10.0f, "PersonalLoot.ChanceMultiplier", 2 },
+            { "plootblpstep", &GlobalScalingLoot::PersonalLootBadLuckBonusPct,  1.0f,  50.0f, "PersonalLoot.BadLuckBonusPct",  0 },
+            { "timermult",    &GlobalScalingLoot::TimerTimeMultiplier,          0.10f, 10.0f, "Timer.TimeMultiplier",          2 },
+        };
+
+        bool handled = false;
+        for (auto const& o : boolOpts)
+        {
+            if (key == o.Key)
+            {
+                bool b = false;
+                if (!parseBool(*o.Field, b)) { handler->PSendSysMessage("Expected on/off/toggle."); return false; }
+                *o.Field = b;
+                msg = std::string(o.Label) + " is now " + (b ? "ON" : "OFF");
+                handled = true; break;
+            }
+        }
+        if (!handled)
+        {
+            for (auto const& o : uintOpts)
+            {
+                if (key == o.Key)
+                {
+                    uint32 v = *o.Field;
+                    if (!parseUInt(o.MinV, o.MaxV, v)) { handler->PSendSysMessage("Invalid value (expected {}-{}).", o.MinV, o.MaxV); return false; }
+                    *o.Field = v;
+                    msg = std::string(o.Label) + " set to " + std::to_string(v);
+                    handled = true; break;
+                }
+            }
+        }
+        if (!handled)
+        {
+            for (auto const& o : uint8Opts)
+            {
+                if (key == o.Key)
+                {
+                    uint32 v = *o.Field;
+                    if (!parseUInt(o.MinV, o.MaxV, v)) { handler->PSendSysMessage("Invalid value (expected {}-{}).", o.MinV, o.MaxV); return false; }
+                    *o.Field = static_cast<uint8>(v);
+                    msg = std::string(o.Label) + " set to " + std::to_string(v);
+                    handled = true; break;
+                }
+            }
+        }
+        if (!handled)
+        {
+            for (auto const& o : floatOpts)
+            {
+                if (key == o.Key)
+                {
+                    float v = *o.Field;
+                    if (!parseFloat(o.MinV, o.MaxV, v)) { handler->PSendSysMessage("Invalid value (expected {:.2f}-{:.2f}).", o.MinV, o.MaxV); return false; }
+                    *o.Field = v;
+                    std::ostringstream oss; oss << std::fixed << std::setprecision(o.Prec) << o.Label << " set to " << v;
+                    msg = oss.str(); handled = true; break;
+                }
+            }
+        }
+        if (!handled && key == "excludemap")
+        {
+            uint32 mId = 0u;
+            if (!valNumStr.empty()) { if (!parseUInt(0u, 99999u, mId)) return false; }
+            else if (curMap) mId = curMap->GetId();
+            else return false;
+            bool nowExcl = false;
+            if (GlobalScalingLoot::ExcludedMaps.count(mId) > 0) GlobalScalingLoot::ExcludedMaps.erase(mId);
+            else { GlobalScalingLoot::ExcludedMaps.insert(mId); nowExcl = true; }
+            msg = "Map " + std::to_string(mId) + (nowExcl ? " excluded from Scaled Loot" : " re-enabled for Scaled Loot");
+            handled = true;
+        }
+        if (!handled)
+        {
+            handler->PSendSysMessage("Unknown setting '{}'. Run '.gsloot set' to list all keys.", key);
+            return false;
+        }
+    }
+
+    handler->PSendSysMessage("Global Scaling Loot: {}", msg);
+    GlobalScalingLoot::BroadcastAddonStateToAll();
+    if (player)
+        if (Creature* sel = handler->getSelectedCreature())
+            if (GlobalScalingLoot::IsAddonSubscriber(player))
+                GlobalScalingLoot::SendAddonTargetSync(player, sel);
+    return true;
+}
+
+bool GlobalScalingLoot_CommandScript::HandlePresetCommand(ChatHandler* handler, Optional<std::string> presetArg)
+{
+    GlobalScalingLoot::EnsureConfigLoaded();
+    if (!presetArg)
+    {
+        handler->PSendSysMessage("Usage: .gsloot preset <classic_shared|solo_personal|group_personal|click_personal|speedrun_timer|clean_upgrade>");
+        return true;
+    }
+
+    std::string p = ToLowerCopy(TrimCopy(*presetArg));
+    std::string lbl;
+    {
+        std::unique_lock<std::shared_mutex> lock(GlobalScalingLoot::ConfigRWLock);
+        GlobalScalingLoot::Enable = true;
+        if (p == "classic_shared" || p == "classic")
+        {
+            GlobalScalingLoot::PersonalLootModeCfg = GlobalScalingLoot::PLOOT_DISABLED;
+            GlobalScalingLoot::RemoveNativeEquipOverworld = false;
+            GlobalScalingLoot::RemoveNativeEquipDungeon = false;
+            GlobalScalingLoot::RemoveNativeEquipRaid = false;
+            GlobalScalingLoot::GroupQuestDropsEnable = false;
+            lbl = "Classic Shared Corpse Loot (Native Rolls + Additive Scaled Drops)";
+        }
+        else if (p == "solo_personal" || p == "solo")
+        {
+            GlobalScalingLoot::PersonalLootModeCfg = GlobalScalingLoot::PLOOT_ON_KILL;
+            GlobalScalingLoot::PersonalLootAffectOverworld = true;
+            GlobalScalingLoot::PersonalLootAffectDungeons = true;
+            GlobalScalingLoot::PersonalLootAffectRaids = true;
+            GlobalScalingLoot::PersonalLootBossOnly = false;
+            GlobalScalingLoot::PersonalLootAllowSolo = true;
+            GlobalScalingLoot::PersonalLootPreferSpecStats = true;
+            GlobalScalingLoot::PersonalLootAvoidDuplicates = true;
+            GlobalScalingLoot::PersonalLootBadLuckProtection = true;
+            GlobalScalingLoot::RemoveNativeEquipOverworld = true;
+            GlobalScalingLoot::RemoveNativeEquipDungeon = true;
+            GlobalScalingLoot::RemoveNativeEquipRaid = true;
+            GlobalScalingLoot::RemoveNativeEquipOnlyIfBonusDropped = true;
+            lbl = "Solo Personal Loot (On Kill, All Environments, Smart Spec + Bad-Luck Protection)";
+        }
+        else if (p == "group_personal" || p == "group")
+        {
+            GlobalScalingLoot::PersonalLootModeCfg = GlobalScalingLoot::PLOOT_ON_KILL;
+            GlobalScalingLoot::PersonalLootAffectOverworld = false;
+            GlobalScalingLoot::PersonalLootAffectDungeons = true;
+            GlobalScalingLoot::PersonalLootAffectRaids = true;
+            GlobalScalingLoot::PersonalLootBossOnly = true;
+            GlobalScalingLoot::PersonalLootAllowSolo = true;
+            GlobalScalingLoot::PersonalLootPreferSpecStats = true;
+            GlobalScalingLoot::PersonalLootAvoidDuplicates = true;
+            GlobalScalingLoot::PersonalLootBadLuckProtection = true;
+            GlobalScalingLoot::GroupQuestDropsEnable = true;
+            GlobalScalingLoot::BossEmblemsEnable = true;
+            lbl = "Group / Bots Personal Boss Loot (On Kill + Shared Quest Drops + Bad-Luck Protection)";
+        }
+        else if (p == "click_personal" || p == "click")
+        {
+            GlobalScalingLoot::PersonalLootModeCfg = GlobalScalingLoot::PLOOT_ON_CLICK;
+            GlobalScalingLoot::PersonalLootAffectDungeons = true;
+            GlobalScalingLoot::PersonalLootAffectRaids = true;
+            GlobalScalingLoot::PersonalLootBossOnly = true;
+            GlobalScalingLoot::PersonalLootAllowSolo = true;
+            GlobalScalingLoot::PersonalLootAvoidDuplicates = true;
+            GlobalScalingLoot::PersonalLootBadLuckProtection = true;
+            GlobalScalingLoot::GroupQuestDropsEnable = true;
+            lbl = "Corpse-Click Personal Loot (Rolls Individually When Clicking Boss Corpse)";
+        }
+        else if (p == "speedrun_timer" || p == "timer")
+        {
+            GlobalScalingLoot::TimerEnable = true;
+            GlobalScalingLoot::TimerStartModeCfg = GlobalScalingLoot::TIMER_START_FIRST_COMBAT;
+            GlobalScalingLoot::TimerAffectDungeons = true;
+            GlobalScalingLoot::TimerAffectRaids = true;
+            GlobalScalingLoot::TimerGoldGuaranteeEpic = true;
+            GlobalScalingLoot::TimerRewardUsePersonalLoot = true;
+            GlobalScalingLoot::BossEmblemsEnable = true;
+            lbl = "Timed Speedrun Mode (Auto First Combat + Gold Guaranteed Epic + Emblems)";
+        }
+        else if (p == "clean_upgrade" || p == "clean")
+        {
+            GlobalScalingLoot::RemoveNativeEquipOverworld = true;
+            GlobalScalingLoot::RemoveNativeEquipDungeon = true;
+            GlobalScalingLoot::RemoveNativeEquipRaid = true;
+            GlobalScalingLoot::RemoveNativeEquipOnlyIfBonusDropped = false;
+            GlobalScalingLoot::RemoveNativeEquipMinQuality = 2u;
+            lbl = "Clean Upgrade Mode (Strips Native Green+ Low-Level Gear, Keeps Fun Grey/White)";
+        }
+        else
+        {
+            handler->PSendSysMessage("Unknown preset '{}'. Use: classic_shared, solo_personal, group_personal, click_personal, speedrun_timer, clean_upgrade.", p);
+            return false;
+        }
+    }
+
+    handler->PSendSysMessage("Global Scaling Loot Preset Applied -> {}", lbl);
+    GlobalScalingLoot::BroadcastAddonStateToAll();
+    return true;
+}
+
+bool GlobalScalingLoot_CommandScript::HandleEmblemCommand(ChatHandler* handler, Optional<std::string> itemOrClearArg, Optional<uint32> countArg)
+{
+    GlobalScalingLoot::EnsureConfigLoaded();
+    Player* player = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr;
+    Map* map = player ? player->FindMap() : nullptr;
+    if (!map) return false;
+    uint32 mapId = map->GetId();
+
+    std::string raw = itemOrClearArg ? ToLowerCopy(TrimCopy(*itemOrClearArg)) : "";
+    if (raw.empty() || raw == "clear" || raw == "0" || raw == "none")
+    {
+        std::unique_lock<std::shared_mutex> lock(GlobalScalingLoot::ConfigRWLock);
+        auto& vec = GlobalScalingLoot::BossEmblems;
+        vec.erase(std::remove_if(vec.begin(), vec.end(), [mapId](GlobalScalingLoot::BossEmblemRule const& r) { return r.MapId == mapId; }), vec.end());
+        handler->PSendSysMessage("Global Scaling Loot: Cleared Boss Emblem rules for Map {}.", mapId);
+    }
+    else
+    {
+        uint32 rawId = 0u;
+        try { rawId = static_cast<uint32>(std::stoul(raw)); } catch (...) { handler->PSendSysMessage("Invalid Emblem/Currency ID '{}'.", raw); return false; }
+        uint32 itemId = ResolveEmblemItemId(rawId);
+        uint32 cnt = countArg ? std::clamp<uint32>(*countArg, 1u, 100u) : 1u;
+        {
+            std::unique_lock<std::shared_mutex> lock(GlobalScalingLoot::ConfigRWLock);
+            GlobalScalingLoot::BossEmblemsEnable = true;
+            auto& vec = GlobalScalingLoot::BossEmblems;
+            vec.erase(std::remove_if(vec.begin(), vec.end(), [mapId](GlobalScalingLoot::BossEmblemRule const& r) { return r.MapId == mapId; }), vec.end());
+            vec.push_back({ mapId, itemId, cnt, 0u, -1 });
+        }
+        handler->PSendSysMessage("Global Scaling Loot: Map {} Boss Emblem set to {}x Item {}.", mapId, cnt, itemId);
+    }
+
+    GlobalScalingLoot::BroadcastAddonStateToAll();
+    return true;
+}
+
+bool GlobalScalingLoot_CommandScript::HandleMapOverrideCommand(ChatHandler* handler, Optional<std::string> minIlvlOrClearArg, Optional<uint32> maxIlvlArg, Optional<uint32> poolArg, Optional<uint32> maxItemsArg)
+{
+    GlobalScalingLoot::EnsureConfigLoaded();
+    Player* player = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr;
+    Map* map = player ? player->FindMap() : nullptr;
+    if (!map) return false;
+    uint32 mapId = map->GetId();
+
+    std::string raw = minIlvlOrClearArg ? ToLowerCopy(TrimCopy(*minIlvlOrClearArg)) : "";
+    if (raw.empty() || raw == "clear" || raw == "reset")
+    {
+        std::unique_lock<std::shared_mutex> lock(GlobalScalingLoot::ConfigRWLock);
+        auto& vec = GlobalScalingLoot::MapOverrides;
+        vec.erase(std::remove_if(vec.begin(), vec.end(), [mapId](GlobalScalingLoot::MapOverrideRule const& r) { return r.MapId == mapId; }), vec.end());
+        handler->PSendSysMessage("Global Scaling Loot: Cleared Map iLvl override for Map {}.", mapId);
+    }
+    else
+    {
+        uint32 mn = 0u;
+        try { mn = std::min<uint32>(static_cast<uint32>(std::stoul(raw)), 300u); } catch (...) { handler->PSendSysMessage("Invalid MinIlvl '{}'.", raw); return false; }
+        uint32 mx = maxIlvlArg ? std::clamp<uint32>(*maxIlvlArg, mn, 300u) : std::max<uint32>(mn, 226u);
+        uint8 pool = poolArg ? static_cast<uint8>(std::min<uint32>(*poolArg, GlobalScalingLoot::POOL_ALL)) : GlobalScalingLoot::POOL_RAID;
+        uint32 maxIt = maxItemsArg ? std::clamp<uint32>(*maxItemsArg, 1u, 8u) : 2u;
+        {
+            std::unique_lock<std::shared_mutex> lock(GlobalScalingLoot::ConfigRWLock);
+            auto& vec = GlobalScalingLoot::MapOverrides;
+            vec.erase(std::remove_if(vec.begin(), vec.end(), [mapId](GlobalScalingLoot::MapOverrideRule const& r) { return r.MapId == mapId; }), vec.end());
+            vec.push_back({ mapId, -1, mn, mx, pool, maxIt });
+        }
+        handler->PSendSysMessage("Global Scaling Loot: Map {} Boss iLvl override set to {}-{} (Pool {}, MaxItems {}).", mapId, mn, mx, pool, maxIt);
+    }
+
+    GlobalScalingLoot::BroadcastAddonStateToAll();
+    return true;
+}
+
+bool GlobalScalingLoot_CommandScript::HandleTargetExcludeCommand(ChatHandler* handler, Optional<std::string> stateArg)
+{
+    GlobalScalingLoot::EnsureConfigLoaded();
+    Creature* creature = handler->getSelectedCreature();
+    if (!creature) { handler->PSendSysMessage("Select a creature first."); return false; }
+    uint32 entry = creature->GetEntry();
+    bool newState = false;
+    {
+        std::unique_lock<std::shared_mutex> lock(GlobalScalingLoot::ConfigRWLock);
+        bool cur = (GlobalScalingLoot::ExcludedCreatures.count(entry) > 0);
+        newState = stateArg ? (ToLowerCopy(TrimCopy(*stateArg)) == "1" || ToLowerCopy(TrimCopy(*stateArg)) == "on") : !cur;
+        if (newState) GlobalScalingLoot::ExcludedCreatures.insert(entry);
+        else GlobalScalingLoot::ExcludedCreatures.erase(entry);
+    }
+    handler->PSendSysMessage("Global Scaling Loot: Entry {} is now {} Scaled Loot.", entry, newState ? "EXCLUDED from" : "INCLUDED in");
+    if (Player* p = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr)
+        if (GlobalScalingLoot::IsAddonSubscriber(p))
+            GlobalScalingLoot::SendAddonTargetSync(p, creature);
     return true;
 }
 

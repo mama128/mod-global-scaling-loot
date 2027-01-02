@@ -6,7 +6,7 @@
 
 `mod-global-scaling-loot` dynamically enriches scaled PvE content with level-appropriate equipment drops, native Group/Raid loot roll support, **optional Personal Loot (On Kill or On Corpse Click) with `.gsloot lootspec`**, **optional Timed Instance Runs (Gold / Silver / Bronze) with bonus emblems and spec-aware gear**, optional **shared group quest drops**, boss emblems/badges, spec-aware scaled quest equipment rewards, optional native low-level gear cleanup with item protection, and customizable donor loot overrides — **100% in server RAM, with zero SQL modifications and zero client MPQ patches**.
 
-It also ships with an **optional (but strongly recommended) lightweight Lua client addon (`addons/GlobalScalingLootUI/`)** that syncs in real time via `CHAT_MSG_ADDON` (prefix `GSL`, zero packets sent to Playerbots) to provide a movable **Timed Instance Run HUD**, a **1-click character-persistent `LootSpec` selector**, live zone/instance loot rules, **clickable loot toasts & session history**, hostile creature tooltip hints, GM testing tools, and a native **Interface → AddOns** options panel.
+It also ships with an **optional (but strongly recommended) lightweight Lua client addon (`addons/GlobalScalingLootUI/`)** that syncs in real time via `CHAT_MSG_ADDON` (prefix `GSL`, zero packets sent to Playerbots) to provide a spacious **7-tab Control Panel (`/gsl`, `540 × 560`)** (`Overview`, `Drops`, `Personal`, `Timers`, `Target`, `Loot Log`, `Options`) featuring **6 one-click Loot Presets**, **live RAM tuning of drop tiers, Boss Emblems, Personal Loot, Bad-Luck Protection & Timed Runs**, a movable **Timed Instance Run HUD**, a **1-click character-persistent `LootSpec` selector**, a **real-time Target Loot Inspector**, **clickable loot toasts & filterable session history**, hostile creature tooltip hints, and a native **Interface → AddOns** options panel.
 
 > **Zero Hard Dependency:** While designed specifically as the loot companion to `mod-global-scaling`, this module compiles and runs completely independently. It automatically detects scaled creatures by comparing their live level against their native `creature_template` max level, and optionally reads `mod-global-scaling`'s live settings (`GlobalScaling.Enable`, `BaseLevel`, `ExcludedMaps`, `ForceBossCreatures`, and optional timer difficulty multipliers) via `sConfigMgr`.
 
@@ -67,7 +67,7 @@ Replace shared dynamic equipment drops with an individual roll per eligible play
   - `0` = **Disabled** *(default)*: Classic shared corpse loot with native Group/Raid roll windows.
   - `1` = **Instant on Kill**: Delivered straight to every eligible player's bags (or via mail if full) the moment the creature dies.
   - `2` = **On Corpse Click**: Nothing is added on kill; each eligible player triggers their single personal roll only when clicking to loot the corpse. Keeps the corpse lootable until every eligible group member claims (with an automatic 120s safety timeout so AFK players never block Skinning, Mining, Herbalism, and Engineering salvaging), and prevents non-participants or re-clicks from rolling.
-- **Granular Scope & Pacing:** Independently toggle `AffectOverworld`, `AffectDungeons`, `AffectRaids`, `BossOnly` (default `1` to prevent trash bag spam), `AllowSolo`, `ChanceMultiplier`, and `MaxItemsPerPlayer`. Automatically skips Unique items (`MaxCount`) the player already owns.
+- **Granular Scope, Anti-Duplicates & Bad-Luck Protection (New in v2.1.0):** Independently toggle `AffectOverworld`, `AffectDungeons`, `AffectRaids`, `BossOnly` (default `1` to prevent trash bag spam), `AllowSolo`, `ChanceMultiplier`, and `MaxItemsPerPlayer`. Automatically skips Unique items (`MaxCount`), prioritizes unowned items via **`AvoidEquippedDuplicates = 1`**, and builds up **`BadLuckProtection = 1`** (`+BadLuckBonusPct%` per missed boss roll, up to `+60%`, resetting on drop).
 - **WotLK-Friendly Class, Armor & Hybrid Filters:**
   - `ArmorFilterMode = 0` (unfiltered), `1` (**All wearable armor types** — default, preserves WotLK cross-armor BiS like Leather/Mail on Plate DPS or Cloth on Holy Paladins), or `2` (primary armor type only).
   - `MatchClassWeapons = 1` restricts weapons, shields, off-hands, and relics (Librams/Idols/Totems/Sigils) to what the player's class can use.
@@ -155,15 +155,19 @@ Modern quality-of-life option that makes legacy non-personal collection quest dr
 
 ---
 
-## 🧩 Companion Client Addon (`GlobalScalingLootUI`) — Optional & Recommended
+## 🧩 Companion Client Addon (`GlobalScalingLootUI` v2.1.0) — Optional & Recommended
 
-While `mod-global-scaling-loot` is **100% plug-and-play server-side** and works even if players install nothing, **installing the included `GlobalScalingLootUI` Lua addon (`addons/GlobalScalingLootUI/`) is strongly recommended** to unlock visual tracking and 1-click controls with zero MPQ patches:
+While `mod-global-scaling-loot` is **100% plug-and-play server-side** and works even if players install nothing, **installing the included `GlobalScalingLootUI` Lua addon (`addons/GlobalScalingLootUI/`) is strongly recommended** to control loot rules, presets, emblems, timers, and specs live in-game with zero MPQ patches:
 
-- **Movable Timed Run HUD:** Live Gold / Silver / Bronze countdown bar, color-coded medal borders, boss counter, optional trash quota, death & penalty tracker, end-of-run summary, and direct **Start / Stop / Status** buttons.
-- **1-Click Character-Persistent `LootSpec` Selector:** Right-click the draggable Minimap watch button or open `/gsl` to switch between all 9 loot specializations (`Auto`, `Any`, `Melee Str/Agi`, `Tank Str/Agi`, `Ranged`, `Caster DPS`, `Healer`, with `*` marking your class's standard roles). Your choice is saved per character (`GlobalScalingLootUICharDB`) and automatically re-applied on login and Dual Spec changes.
-- **Live Zone / Instance Rules & Entry Banner:** Displays the active loot mode (`Shared`, `Personal On Kill`, `On Click`), effective `iLvl` range (including `Instance.MapOverrides`), Epic status, and configured Boss Emblem (with icon) inside `/gsl` and as a discreet banner when entering a Dungeon or Raid.
-- **Clickable Bonus Loot Toasts & Session Log:** Shows up to 3 stacked item cards (hover for full tooltip, `Shift + Click` to link in chat, `Right-Click` to dismiss) whenever you receive a **Personal Loot**, **Scaled Quest**, or **Timed Run** bonus reward, and records the last 40 drops in the **Loot Log** tab.
-- **Subtle Creature Tooltip Hints & Native `Interface → AddOns` Panel:** Adds a toggleable `[GSL]` line to hostile creature tooltips (iLvl bracket, loot mode, and boss emblem on bosses), integrates directly into Blizzard's **Interface → AddOns → Global Scaling Loot** menu, and includes a **Tools / GM** tab with `.gsloot test`, `.gsloot rebuild`, and a **Preview HUD & Toast** button (`/gsl demo`).
+- **Spacious 7-Tab Control Panel (`540 × 560` — `/gsl` or `/gsloot`, Full Readable Labels):**
+  - **Overview:** Active zone/instance rules card (with Emblem icon & live Bad-Luck Protection bonus), **6 one-click Loot Presets** (`Classic Shared Loot`, `Solo Personal Loot`, `Group Personal Boss`, `Corpse-Click Personal`, `Timed Speedrun Mode`, `Clean Upgrade Filter`), full 3×3 character-persistent **`LootSpec`** selector, and quick module controls.
+  - **Drops (`/gsl drops`):** Live RAM tuning table for **Dungeon Normal/Heroic** & **Raid Normal/Heroic** (`Min/Max iLvl`, `Epics`, `Boss Max`), Overworld & Quest Gear settings, native equipment cleanup controls, and a **Current Map Boss Emblem & iLvl Override** editor.
+  - **Personal (`/gsl personal`):** Delivery mode switcher (`Disabled` / `Instant On Kill` / `On Corpse Click`), class/armor/weapon/spec/duplicate filters, **Bad-Luck Protection** tuning, and **Shared Group Quest Drops** toggles.
+  - **Timers (`/gsl timer`):** Live Timed Run controls (`Start`, `Stop`, `Status`, `Show / Hide HUD`) plus full RAM configuration for start mode, time multiplier, death penalty, and Gold/Silver/Bronze medal rewards.
+  - **Target (`/gsl target`):** Real-time **Target Loot Inspector** (showing eligibility, level delta, active pool, iLvl range, exact drop chances, boss emblem rules, donor overrides) + `Exclude Creature` + GM Roll Simulator.
+  - **Loot Log (`/gsl log`):** 14-row clickable bonus drop history (`Shift+Click` to link) with **5 source filters** (`All Drops`, `Personal Loot`, `Scaled Quests`, `Boss Emblems`, `Timed Runs`).
+  - **Options (`/gsl options`):** Display/notification toggles, auto target inspection, `/gsl demo` preview, and native **Interface → AddOns → Global Scaling Loot** integration.
+- **Movable Timed Run HUD & Clickable Loot Toasts:** Live Gold / Silver / Bronze countdown bar and up to 3 stacked item toast cards (covering Personal Loot, Scaled Quests, Boss Emblems, and Timed Run bonuses).
 
 ---
 
@@ -199,7 +203,13 @@ While `mod-global-scaling-loot` is **100% plug-and-play server-side** and works 
 | `.gsloot status` | Player | Inspects the selected creature's native max level, live level, scaling delta, configured donor overrides, and active `BossEmblems` rules on the current map. |
 | `.gsloot lootspec [spec]` | Player | Views or overrides your target loot specialization (`auto`, `any`, `melee_str`, `tank_str`, `melee_agi`, `tank_agi`, `ranged`, `caster`, `healer`) across Personal Loot, Scaled Quests, and Timed Run rewards. |
 | `.gsloot timer [start\|stop\|status]` | Player | Starts, stops/cancels, or inspects the active Timed Instance Run (elapsed time, deaths, medal limits, boss & trash progress). |
-| `.gsloot sync` | Player | Called automatically by `GlobalScalingLootUI` on login/zone change to subscribe to live `CHAT_MSG_ADDON` (`GSL`) updates. |
+| `.gsloot sync [target]` | Player | Called automatically by `GlobalScalingLootUI` to subscribe to live `CHAT_MSG_ADDON` (`GSL`) updates (add `target` to inspect only the selected creature). |
+| `.gsloot toggle` | Admin | Toggles `GlobalScalingLoot.Enable` ON or OFF live in RAM. |
+| `.gsloot set <key> [value]` | Admin | Live RAM-only tuning of 70+ settings (Overworld, Dungeon/Raid Normal & Heroic iLvl/Epics/BossMax, native cleanup, Quest gear, Emblems, Personal Loot, Bad-Luck Protection, Group Quest Drops, `excludemap`, and Timed Runs). Run `.gsloot set` with no arguments to list all keys. |
+| `.gsloot preset <name>` | Admin | Applies a 1-click loot preset live in RAM: `classic_shared`, `solo_personal`, `group_personal`, `click_personal`, `speedrun_timer`, or `clean_upgrade`. |
+| `.gsloot emblem <ItemOrCurrencyId\|clear> [count]` | Admin | Sets or clears Boss Emblem drops for your current map live in RAM. |
+| `.gsloot mapoverride <minIlvl\|clear> [maxIlvl] [pool] [maxItems]` | Admin | Sets or clears a Boss iLvl tier override for your current map live in RAM. |
+| `.gsloot target exclude [on\|off]` | Admin | Excludes or re-enables the selected creature Entry ID for Scaled Loot live in RAM. |
 | `.gsloot test <level> [pool] [quality]` | Admin | Simulates a dynamic equipment roll without killing a mob (e.g., `.gsloot test 40 overworld green`, `.gsloot test 80 raid epic`). |
 | `.gsloot rebuild` | Admin | Rebuilds the in-memory Overworld, Dungeon, and Raid equipment pools and auto-detected instance boss counts on the fly. |
 
@@ -208,8 +218,12 @@ While `mod-global-scaling-loot` is **100% plug-and-play server-side** and works 
 | Command | Description |
 | :--- | :--- |
 | `/gsl` | Opens or closes the **Global Scaling Loot UI** control panel (also accessible via the Minimap watch button or **Interface → AddOns → Global Scaling Loot**). |
+| `/gsl drops` | Opens the **Drops** tab (Dungeon/Raid iLvl tiers, Cleanup, Map Emblems & Overrides). |
+| `/gsl personal` | Opens the **Personal** tab (Personal Loot mode, Bad-Luck Protection & Group Quest Drops). |
+| `/gsl target` | Inspects the selected creature and opens the **Target** tab & GM Simulator. |
+| `/gsl log` | Opens the filterable **Loot Log** tab. |
 | `/gsl spec [role]` | Sets your character-persistent `LootSpec` (e.g., `/gsl spec healer`), or opens the quick role dropdown if no role is given. |
-| `/gsl timer [start\|stop\|status]` | Shortcut for `.gsloot timer`. |
+| `/gsl timer [start\|stop\|status]` | Opens the **Timers** tab, or runs `.gsloot timer <action>`. |
 | `/gsl sync` | Requests a fresh sync of your LootSpec, zone rules, and active timer from the server. |
 | `/gsl demo` | Displays a preview Timer HUD and sample Loot Toast so you can test and position your UI anywhere. |
 | `/gsl minimap` | Toggles the Minimap button ON or OFF. |
@@ -329,7 +343,12 @@ GlobalScalingLoot.ChestOverrides.List = "2843 2850 40 100.0, 2843 190172 75 100.
 2. Launch WoW, click **AddOns** on the character selection screen, and enable **Global Scaling Loot UI**.
 3. Log in, click the Minimap watch button (or type `/gsl` / open **Interface → AddOns → Global Scaling Loot**), and verify the status reads **Synced**.
 
-### Upgrading from `v1.1.0` to `v2.0.0`
+### Upgrading to `v2.1.0`
+1. Replace **both** `src/GlobalScalingLoot.hpp` and `src/GlobalScalingLoot.cpp`, rebuild **`modules`** (`RelWithDebInfo`) in Visual Studio, then build **`worldserver`**.
+2. Optionally add `GlobalScalingLoot.PersonalLoot.AvoidEquippedDuplicates = 1`, `BadLuckProtection = 1`, and `BadLuckBonusPct = 10.0` from `conf/mod_global_scaling_loot.conf.dist` into your active `configs/modules/mod_global_scaling_loot.conf`.
+3. Update `addons/GlobalScalingLootUI/` in your WoW 3.3.5a client and `/reload`.
+
+#### Legacy Notes (`v1.1.0` → `v2.0.0`)
 1. Pull the latest source files (`src/GlobalScalingLoot.hpp`, `src/GlobalScalingLoot.cpp`) and recompile `worldserver`.
 2. Append the new **Section 6 (`GlobalScalingLoot.Timer.*`)** from `conf/mod_global_scaling_loot.conf.dist` into your active `configs/modules/mod_global_scaling_loot.conf` (or copy the fresh `.conf.dist` and re-apply your edits). Timed Runs default to `0` (Disabled) so existing setups are completely unaffected until enabled.
 3. Optionally install `addons/GlobalScalingLootUI/` into your WoW 3.3.5a client for the live Timer HUD, persistent 1-click `LootSpec`, zone rules banner, and clickable bonus loot toasts.

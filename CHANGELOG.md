@@ -2,6 +2,34 @@
 
 All notable changes to `mod-global-scaling-loot` are documented in this file.
 
+## [v2.1.0] - 2027-01-02 — Bad-Luck Protection, Anti-Duplicate Personal Loot, Full Live RAM Tuning & 7-Tab `GlobalScalingLootUI`
+
+### Added
+- **Smart Personal Loot Safeguards (`GlobalScalingLoot.PersonalLoot.*`):**
+  - **`AvoidEquippedDuplicates = 1`:** Prioritizes items the player does not already wear or carry whenever other valid candidates exist in the pool (cleanly falling back only if the player already owns the entire bracket).
+  - **`BadLuckProtection = 1` & `BadLuckBonusPct = 10.0`:** Each missed Boss Personal Loot roll accumulates `+BadLuckBonusPct%` (capped at `+60%`) in server RAM toward the player's next boss roll, resetting to `0%` once an item drops. Live bonus percentage is synced to `GlobalScalingLootUI` and displayed in the Overview, Personal Loot tab, and Minimap tooltip.
+- **Boss Emblem Loot Toasts (`EMBLEM`):** `GrantCurrencyToEligiblePlayers` now pushes `LOOT|EMBLEM` notifications to subscribed `GlobalScalingLootUI` clients so boss emblem drops appear as clickable toasts and inside the filterable Loot Log.
+- **Complete Live RAM Admin Command Suite (`.gsloot`):**
+  - `.gsloot toggle` — toggles `GlobalScalingLoot.Enable` live in RAM.
+  - `.gsloot set <key> [value]` — flat-table (MSVC `C1061`-proof) live RAM configuration for 70+ keys covering Overworld drops, Dungeon/Raid Normal & Heroic tiers (`MinIlvl`, `MaxIlvl`, `AllowEpic`, `BossMaxItems`), native equipment cleanup, Quest Gear, Boss Emblems, Personal Loot, Bad-Luck Protection, Shared Group Quest Drops, `excludemap`, and Timed Instance Runs.
+  - `.gsloot preset <name>` — 6 one-click RAM presets (`classic_shared`, `solo_personal`, `group_personal`, `click_personal`, `speedrun_timer`, `clean_upgrade`).
+  - `.gsloot emblem <ItemOrCurrencyId|clear> [count]` — sets or clears Boss Emblem rules for your current map live in RAM.
+  - `.gsloot mapoverride <minIlvl|clear> [maxIlvl] [pool] [maxItems]` — sets or clears per-map Boss iLvl overrides for your current map live in RAM.
+  - `.gsloot target exclude [on|off]` & `.gsloot sync target` — live Target Loot Inspector (`TGT` packet) and per-entry exclusion toggle.
+- **Overhauled 7-Tab `GlobalScalingLootUI` v2.1.0 (`540 × 560` — Zero Contractions, Zero Overflow):**
+  - **`Overview`:** Active zone rules card with Emblem icon & Bad-Luck Protection readout, 6 one-click **Loot Presets**, full 3×3 **`LootSpec`** selector, and quick module actions (`Module ON/OFF`, `Exclude This Map`, `Rebuild RAM Pools`, `Restore .conf Defaults`).
+  - **`Drops` (`/gsl drops`):** Alternating shaded table for all 4 Dungeon/Raid difficulties, Overworld & Quest Gear settings, native equipment cleanup controls, and a live **Current Map Boss Emblem & iLvl Override** editor with 7 emblem buttons (`Badge TBC`, `Heroism`, `Valor`, `Conquest`, `Triumph`, `Frost`, `Clear`).
+  - **`Personal` (`/gsl personal`):** Delivery mode selector (`Disabled` / `Instant On Kill` / `On Corpse Click`), armor/weapon/spec/duplicate filters, **Bad-Luck Protection** controls, and **Shared Group Quest Drops** toggles.
+  - **`Timers` (`/gsl timer`):** Live Run controls (`Start`, `Stop`, `Status`, `Show / Hide HUD`) plus full RAM configuration for start mode, time multiplier, death penalty, and Gold/Silver/Bronze medal rewards.
+  - **`Target` (`/gsl target`):** Real-time Target Loot Inspector (eligibility, level delta, active pool, iLvl range, exact Uncommon/Rare/Epic chances, boss emblem rule, donor overrides) + `Exclude Creature` + GM Roll Simulator (`.gsloot test` / `rebuild`).
+  - **`Loot Log` (`/gsl log`):** Expanded 14-row clickable log with 5 source filters (`All Drops`, `Personal Loot`, `Scaled Quests`, `Boss Emblems`, `Timed Runs`).
+  - **`Options` (`/gsl options`):** Added `Auto-inspect targeted creatures` toggle and synchronized `Interface → AddOns` panel.
+
+### Fixed & Improved
+- **Portable SFINAE Playerbot Detection (`IsBotSessionSafe`):** Upgraded `IsLikelyBotPlayer()` to detect `IsHeadless()` / `IsBot()` across all AzerothCore / `mod-playerbots` forks and ensured automatic `BroadcastAddonStateToAll()` on `.reload config` and live admin edits.
+
+---
+
 ## [v2.0.0] - 2026-12-30
 
 ### Added

@@ -279,6 +279,15 @@ GlobalScalingLoot.PersonalLoot.MaxItemsPerPlayer = 1
 # Send personal loot via in-game mail if the player's bags are full
 GlobalScalingLoot.PersonalLoot.SendMailIfBagFull = 1
 
+# 1 = Avoid rolling items the player already owns or wears whenever other valid candidates exist
+GlobalScalingLoot.PersonalLoot.AvoidEquippedDuplicates = 1
+
+# Bad-Luck Protection on Boss Personal Loot:
+# Each missed boss Personal Loot roll adds +BadLuckBonusPct% (up to +60%) to the player's
+# next boss roll until an item drops, then resets cleanly to 0% in server RAM.
+GlobalScalingLoot.PersonalLoot.BadLuckProtection = 1
+GlobalScalingLoot.PersonalLoot.BadLuckBonusPct   = 10.0
+
 #==================================================================================================
 # 2d. SHARED GROUP QUEST DROPS (OPTIONAL QOL)
 #

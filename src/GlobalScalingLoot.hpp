@@ -71,7 +71,13 @@ public:
     static bool HandleStatusCommand(ChatHandler* handler);
     static bool HandleLootSpecCommand(ChatHandler* handler, Optional<std::string> specArg);
     static bool HandleTimerCommand(ChatHandler* handler, Optional<std::string> actionArg);
-    static bool HandleSyncCommand(ChatHandler* handler);
+    static bool HandleSyncCommand(ChatHandler* handler, Optional<std::string> subArg);
+    static bool HandleToggleCommand(ChatHandler* handler);
+    static bool HandleSetCommand(ChatHandler* handler, Optional<std::string> keyArg, Optional<std::string> valArg);
+    static bool HandlePresetCommand(ChatHandler* handler, Optional<std::string> presetArg);
+    static bool HandleEmblemCommand(ChatHandler* handler, Optional<std::string> itemOrClearArg, Optional<uint32> countArg);
+    static bool HandleMapOverrideCommand(ChatHandler* handler, Optional<std::string> minIlvlOrClearArg, Optional<uint32> maxIlvlArg, Optional<uint32> poolArg, Optional<uint32> maxItemsArg);
+    static bool HandleTargetExcludeCommand(ChatHandler* handler, Optional<std::string> stateArg);
     static bool HandleTestCommand(ChatHandler* handler, uint32 level, Optional<std::string> poolArg, Optional<std::string> qualityArg);
     static bool HandleRebuildCommand(ChatHandler* handler);
 };
