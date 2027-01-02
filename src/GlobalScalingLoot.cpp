@@ -12,6 +12,9 @@
 #include "ObjectAccessor.h"
 #include "Group.h"
 #include "World.h"
+#if __has_include("WorldConfig.h")
+#include "WorldConfig.h"
+#endif
 #include "Map.h"
 #include "GridNotifiers.h"
 #include "GridNotifiersImpl.h"
